@@ -1,4 +1,15 @@
-import { PDFDocument, StandardFonts, rgb, PDFForm } from 'pdf-lib';
+cat << 'EOF' > src/core/services/pdfWorker.ts
+import {
+  PDFDocument,
+  StandardFonts,
+  rgb,
+  PDFPage,
+  PDFFont,
+  PDFName,
+  PDFDict,
+  PDFArray,
+  PDFNumber,
+} from 'pdf-lib';
 import { APRFormData, EtapaAPR } from '../rules/schemaZod';
 import { extractSortedTextFields } from './pdfInspector';
 
@@ -7,6 +18,20 @@ export interface PDFWorkerInput {
   formData: APRFormData;
   statusLiberacao: 'LIBERADO' | 'LIBERADO_RESSALVAS' | 'NAO_LIBERAR';
   pendencias: string[];
+}
+
+interface FieldBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function sanitizeWinAnsi(text: string): string {
+  return (text || '')
+    .replace(/→/g, '->')
+    .replace(/•/g, '-')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, ' ');
 }
 
 function formatarControlesHierarquia(etapa: EtapaAPR): string {
@@ -42,78 +67,279 @@ function formatDateBR(isoDate: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
-function fillOfficialTemplateBatch(
+function extractPageWidgetBoxes(pdfDoc: PDFDocument, page: PDFPage): FieldBox[] {
+  const boxes: FieldBox[] = [];
+  const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+
+  if (annots) {
+    for (let i = 0; i < annots.size(); i++) {
+      const annot = annots.lookupMaybe(i, PDFDict);
+      if (!annot) continue;
+
+      const subtype = annot.lookupMaybe(PDFName.of('Subtype'), PDFName);
+      if (subtype !== PDFName.of('Widget')) continue;
+
+      const rect = annot.lookupMaybe(PDFName.of('Rect'), PDFArray);
+      if (!rect || rect.size() < 4) continue;
+
+      const x0 = rect.lookupMaybe(0, PDFNumber)?.asNumber() ?? 0;
+      const y0 = rect.lookupMaybe(1, PDFNumber)?.asNumber() ?? 0;
+      const x1 = rect.lookupMaybe(2, PDFNumber)?.asNumber() ?? 0;
+      const y1 = rect.lookupMaybe(3, PDFNumber)?.asNumber() ?? 0;
+
+      const width = Math.abs(x1 - x0);
+      const height = Math.abs(y1 - y0);
+
+      if (width > 1 && height > 1) {
+        boxes.push({
+          x: Math.min(x0, x1),
+          y: Math.min(y0, y1),
+          width,
+          height,
+        });
+      }
+    }
+  }
+
+  if (boxes.length === 0) {
+    const fallbackFields = extractSortedTextFields(pdfDoc);
+    for (const f of fallbackFields) {
+      boxes.push({ x: f.x, y: f.y, width: f.width, height: f.height });
+    }
+  }
+
+  return boxes.sort((a, b) => {
+    if (Math.abs(b.y - a.y) > 8) {
+      return b.y - a.y;
+    }
+    return a.x - b.x;
+  });
+}
+
+function wrapTextByWidth(
+  text: string,
+  font: PDFFont,
+  fontSize: number,
+  maxWidth: number
+): string[] {
+  const safe = sanitizeWinAnsi(text);
+  const paragraphs = safe.split(/\r?\n/);
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    const words = para.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) continue;
+
+    let current = '';
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        current = word;
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  return lines;
+}
+
+function drawSingleLineInBox(
+  page: PDFPage,
+  box: FieldBox,
+  text: string,
+  font: PDFFont,
+  baseFontSize = 8.5
+): void {
+  const safe = sanitizeWinAnsi(text).replace(/\s+/g, ' ').trim();
+  if (!safe) return;
+
+  const maxWidth = Math.max(10, box.width - 6);
+  let fontSize = baseFontSize;
+
+  while (fontSize > 6.0 && font.widthOfTextAtSize(safe, fontSize) > maxWidth) {
+    fontSize -= 0.4;
+  }
+
+  let output = safe;
+  if (font.widthOfTextAtSize(output, fontSize) > maxWidth) {
+    while (
+      output.length > 3 &&
+      font.widthOfTextAtSize(`${output}...`, fontSize) > maxWidth
+    ) {
+      output = output.slice(0, -1);
+    }
+    output = `${output}...`;
+  }
+
+  const textY = box.y + Math.max(3, (box.height - fontSize) / 2 + 1);
+  page.drawText(output, {
+    x: box.x + 3,
+    y: textY,
+    size: fontSize,
+    font,
+    color: rgb(0.08, 0.1, 0.14),
+  });
+}
+
+function drawMultiLineInBox(
+  page: PDFPage,
+  box: FieldBox,
+  text: string,
+  fontRegular: PDFFont,
+  fontBold: PDFFont
+): void {
+  const safe = sanitizeWinAnsi(text).trim();
+  if (!safe) return;
+
+  const maxWidth = Math.max(20, box.width - 6);
+  const maxHeight = Math.max(12, box.height - 4);
+  const candidateSizes = [6.4, 5.9, 5.4, 5.0];
+
+  let chosenSize = 5.0;
+  let chosenLines: string[] = [];
+
+  for (const size of candidateSizes) {
+    const lineHeight = size * 1.15;
+    const lines = wrapTextByWidth(safe, fontRegular, size, maxWidth);
+    if (lines.length * lineHeight <= maxHeight) {
+      chosenSize = size;
+      chosenLines = lines;
+      break;
+    }
+    if (size === 5.0) {
+      chosenSize = size;
+      const maxLines = Math.max(1, Math.floor(maxHeight / lineHeight));
+      chosenLines = lines.slice(0, maxLines);
+    }
+  }
+
+  const lineHeight = chosenSize * 1.15;
+  chosenLines.forEach((line, idx) => {
+    const y = box.y + box.height - 2.5 - chosenSize - idx * lineHeight;
+    if (y < box.y + 1.5) return;
+
+    const isBoldLine =
+      line.startsWith('Responsável:') || /^\d+ª Etapa\b/.test(line);
+
+    page.drawText(line, {
+      x: box.x + 3,
+      y,
+      size: chosenSize,
+      font: isBoldLine ? fontBold : fontRegular,
+      color: rgb(0.08, 0.1, 0.14),
+    });
+  });
+}
+
+async function fillOfficialTemplateBatch(
   pdfDoc: PDFDocument,
   apr: APRFormData,
   stepsBatch: EtapaAPR[],
   isContinuation: boolean
-): number {
-  const form: PDFForm = pdfDoc.getForm();
-  const sortedFields = extractSortedTextFields(pdfDoc);
+): Promise<number> {
+  const page = pdfDoc.getPages()[0];
+  const boxes = extractPageWidgetBoxes(pdfDoc, page);
 
-  if (sortedFields.length === 0) {
-    throw new Error('O PDF template não possui campos AcroForm editáveis.');
+  if (boxes.length < 10) {
+    throw new Error('O PDF template não possui caixas de formulário mapeáveis.');
   }
 
-  const isDC83 = apr.formulario === 'DC-83';
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  page.node.delete(PDFName.of('Annots'));
+
+  const isDC83 = apr.formulario === 'DC-83' || boxes.length >= 26;
   const startDateFormatted = formatDateBR(apr.dataAtividade);
   const prepDateFormatted = formatDateBR(new Date().toISOString().slice(0, 10));
 
   let cursor = 0;
 
-  const setFieldSafe = (index: number, value: string, fontSize = 8.5) => {
-    const meta = sortedFields[index];
-    if (!meta) return;
-    try {
-      const field = form.getTextField(meta.name);
-      field.setFontSize(fontSize);
-      field.setText(value);
-    } catch {
-      // Ignora campo protegido
-    }
-  };
-
   if (isDC83) {
-    setFieldSafe(cursor++, apr.nomeProjeto || 'Manutenção Salão do Reino', 9);
+    drawSingleLineInBox(
+      page,
+      boxes[cursor++],
+      apr.nomeProjeto || 'Manutenção Salão do Reino',
+      fontBold,
+      8.8
+    );
   }
-  setFieldSafe(cursor++, apr.servico, 9);
-  setFieldSafe(cursor++, apr.predio, 9);
-  setFieldSafe(cursor++, startDateFormatted, 9);
-  setFieldSafe(
-    cursor++,
+
+  drawSingleLineInBox(page, boxes[cursor++], apr.servico, fontBold, 8.8);
+  drawSingleLineInBox(page, boxes[cursor++], apr.predio, fontRegular, 8.8);
+  drawSingleLineInBox(page, boxes[cursor++], startDateFormatted, fontRegular, 8.8);
+  drawSingleLineInBox(
+    page,
+    boxes[cursor++],
     apr.telefonesEmergencia || 'SAMU 192 | Bombeiros 193 | Polícia 190',
-    8.5
+    fontRegular,
+    8.3
   );
 
   const footerCount = isDC83 ? 6 : 4;
-  const footerStartIndex = Math.max(cursor, sortedFields.length - footerCount);
+  const footerStartIndex = Math.max(cursor, boxes.length - footerCount);
 
-  setFieldSafe(footerStartIndex, apr.encarregado, 8.5);
-  setFieldSafe(footerStartIndex + 1, prepDateFormatted, 8.5);
-  setFieldSafe(footerStartIndex + 2, apr.revisadoPor || '', 8.5);
-  setFieldSafe(footerStartIndex + 3, apr.revisadoPor ? prepDateFormatted : '', 8.5);
+  if (boxes[footerStartIndex]) {
+    drawSingleLineInBox(
+      page,
+      boxes[footerStartIndex],
+      apr.encarregado,
+      fontBold,
+      8.3
+    );
+  }
+  if (boxes[footerStartIndex + 1]) {
+    drawSingleLineInBox(
+      page,
+      boxes[footerStartIndex + 1],
+      prepDateFormatted,
+      fontRegular,
+      8.3
+    );
+  }
+  if (boxes[footerStartIndex + 2]) {
+    drawSingleLineInBox(
+      page,
+      boxes[footerStartIndex + 2],
+      apr.revisadoPor || '',
+      fontBold,
+      8.3
+    );
+  }
+  if (boxes[footerStartIndex + 3]) {
+    drawSingleLineInBox(
+      page,
+      boxes[footerStartIndex + 3],
+      apr.revisadoPor ? prepDateFormatted : '',
+      fontRegular,
+      8.3
+    );
+  }
 
   const bodyFieldCount = footerStartIndex - cursor;
   const rowsAvailable = Math.max(1, Math.floor(bodyFieldCount / 3));
 
   for (let row = 0; row < rowsAvailable; row++) {
     const step = stepsBatch[row];
+    if (!step) continue;
+
     const baseIdx = cursor + row * 3;
-
-    if (!step) {
-      setFieldSafe(baseIdx, '');
-      setFieldSafe(baseIdx + 1, '');
-      setFieldSafe(baseIdx + 2, '');
-      continue;
-    }
-
     const prefix = isContinuation && row === 0 ? '(continuação) ' : '';
     const stepTitle = `${prefix}${step.numero}ª Etapa - ${step.etapaServico}`;
     const controlsText = formatarControlesHierarquia(step);
 
-    setFieldSafe(baseIdx, stepTitle, 8);
-    setFieldSafe(baseIdx + 1, step.perigos, 8);
-    setFieldSafe(baseIdx + 2, controlsText, 7.5);
+    if (boxes[baseIdx]) {
+      drawMultiLineInBox(page, boxes[baseIdx], stepTitle, fontRegular, fontBold);
+    }
+    if (boxes[baseIdx + 1]) {
+      drawMultiLineInBox(page, boxes[baseIdx + 1], step.perigos, fontRegular, fontBold);
+    }
+    if (boxes[baseIdx + 2]) {
+      drawMultiLineInBox(page, boxes[baseIdx + 2], controlsText, fontRegular, fontBold);
+    }
   }
 
   return rowsAvailable;
@@ -148,13 +374,13 @@ async function buildFallbackVectorPdf(
   const totalPages = Math.max(1, Math.ceil(apr.etapas.length / stepsPerPage));
 
   for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
-    const page = pdfDoc.addPage([841.89, 595.28]); // A4 Landscape
+    const page = pdfDoc.addPage([841.89, 595.28]);
     const tituloDoc =
       apr.formulario === 'DC-83'
         ? 'Análise Preliminar de Risco (DC-83)'
         : 'Análise de Risco em Serviços no Salão do Reino (DC-85)';
 
-    page.drawText(`${tituloDoc} — Página ${pageIdx + 1} de ${totalPages}`, {
+    page.drawText(`${tituloDoc} - Página ${pageIdx + 1} de ${totalPages}`, {
       x: 36,
       y: 556,
       size: 13,
@@ -183,7 +409,6 @@ async function buildFallbackVectorPdf(
       { x: 36, y: 510, size: 8, font: fontRegular, color: rgb(0.25, 0.28, 0.35) }
     );
 
-    // Cabeçalho da Tabela
     const headerY = 486;
     page.drawRectangle({
       x: 36,
@@ -275,7 +500,6 @@ async function buildFallbackVectorPdf(
       currentTopY = rowBottomY;
     }
 
-    // Rodapé de Assinaturas e Parada Obrigatória
     page.drawText(
       `Critérios de Parada: ${apr.criteriosParada.join(' | ').slice(0, 135)}`,
       { x: 36, y: 68, size: 7.5, font: fontRegular, color: rgb(0.3, 0.3, 0.35) }
@@ -287,7 +511,7 @@ async function buildFallbackVectorPdf(
       )})      |      Revisado por: ${
         apr.revisadoPor || '____________________________'
       }      |      Esboços DC-80: ${apr.esbocosDC80
-        .map((e) => e.split('—')[0].trim())
+        .map((e) => e.split('-')[0].trim())
         .join(', ')}`,
       { x: 36, y: 42, size: 8.5, font: fontBold }
     );
@@ -311,7 +535,7 @@ self.onmessage = async (event: MessageEvent<PDFWorkerInput>) => {
     }
 
     const probeDoc = await PDFDocument.load(pdfArrayBuffer);
-    const rowsPerPage = fillOfficialTemplateBatch(
+    const rowsPerPage = await fillOfficialTemplateBatch(
       probeDoc,
       formData,
       formData.etapas.slice(0, 1),
@@ -332,8 +556,7 @@ self.onmessage = async (event: MessageEvent<PDFWorkerInput>) => {
       );
 
       const pageDoc = await PDFDocument.load(pdfArrayBuffer);
-      fillOfficialTemplateBatch(pageDoc, formData, stepsSlice, batchIdx > 0);
-      pageDoc.getForm().flatten();
+      await fillOfficialTemplateBatch(pageDoc, formData, stepsSlice, batchIdx > 0);
 
       const [copiedPage] = await finalDoc.copyPages(pageDoc, [0]);
       finalDoc.addPage(copiedPage);
@@ -346,7 +569,6 @@ self.onmessage = async (event: MessageEvent<PDFWorkerInput>) => {
       usedOfficialTemplate: true,
     });
   } catch (error) {
-    // Se o template oficial falhar, aciona fallback vetorial automaticamente
     try {
       const fallbackBytes = await buildFallbackVectorPdf(
         event.data.formData,
@@ -368,3 +590,5 @@ self.onmessage = async (event: MessageEvent<PDFWorkerInput>) => {
     }
   }
 };
+EOF
+npm run build && git add src/core/services/pdfWorker.ts && git commit -m "Mapeia campos oficiais DC-85 e DC-83" && git push

@@ -56,7 +56,7 @@ function fillOfficialTemplateBatch(
   }
 
   const isDC83 = apr.formulario === 'DC-83';
-  const startDateFormatted = formatDateBR(apr.scheduledDate || apr.dataAtividade);
+  const startDateFormatted = formatDateBR(apr.dataAtividade);
   const prepDateFormatted = formatDateBR(new Date().toISOString().slice(0, 10));
 
   let cursor = 0;

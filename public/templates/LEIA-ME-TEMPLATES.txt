@@ -1,0 +1,8 @@
+PASTA DE MODELOS OFICIAIS (OPCIONAL)
+=====================================
+Se desejar que o aplicativo preencha diretamente os arquivos PDF oficiais originais:
+1. Coloque aqui dentro os arquivos originais limpos renomeados exatamente como:
+   - DC-85.pdf
+   - DC-83.pdf
+2. Caso esta pasta esteja vazia, o aplicativo gerará automaticamente um PDF A4 Paisagem
+   formatado com todas as colunas oficiais (Etapas, Riscos, Controles por Hierarquia e Assinaturas).

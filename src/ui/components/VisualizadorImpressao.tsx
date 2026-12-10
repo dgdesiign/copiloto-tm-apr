@@ -94,7 +94,7 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         const writable = await handle.createWritable();
         await writable.write(blob);
         await writable.close();
-        setMensagemStatus(`Arquivo salvo com sucesso: ${finalName}`);
+        setMensagemStatus(`Arquivo salvo na pasta escolhida: ${finalName}`);
         return;
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
@@ -159,7 +159,6 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         </span>
       </div>
 
-      {/* Indicador de Legibilidade e Memória */}
       <div
         className={`p-4 rounded-2xl border space-y-1.5 ${
           legivelParaImpressao
@@ -192,11 +191,10 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         </p>
       </div>
 
-      {/* Pré-visualização Página a Página (Legível no Celular) */}
       <div className="space-y-3">
         <div className="flex items-center justify-between px-1">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Pré-visualização das Páginas ({formData.formulario}{' '}
+            Pré-visualização ({formData.formulario}{' '}
             {usedOfficialTemplate ? '· Modelo Oficial' : ''})
           </span>
           <a
@@ -307,7 +305,6 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         ))}
       </div>
 
-      {/* Nome do Arquivo para Baixar / Compartilhar */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
         <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
           <FileText className="w-4 h-4 text-sky-400" />
@@ -327,7 +324,6 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         </div>
       )}
 
-      {/* Botões Finais: Imprimir, Baixar e Compartilhar */}
       <div className="grid grid-cols-3 gap-2.5 pt-1">
         <button
           type="button"

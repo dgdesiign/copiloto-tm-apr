@@ -11,6 +11,7 @@ import {
   FileCheck2,
   FileEdit,
   FolderCheck,
+  Info,
   MessageSquare,
   Printer,
   ShieldAlert,
@@ -22,6 +23,8 @@ import {
 import { APRFormData } from '../../core/rules/schemaZod';
 import {
   CATALOGO_ALTO_RISCO,
+  NivelSeveridade,
+  PendenciaAuditoria,
   ResultadoAuditoriaAPR,
 } from '../../core/rules/altoRiscoCatalog';
 import { gerarComunicacaoComissao } from '../../core/services/emailGenerator';
@@ -38,11 +41,36 @@ interface PainelProps {
   onTrocarFicha: (fichaId: string) => void;
 }
 
+const BADGE_SEVERIDADE: Record<
+  NivelSeveridade,
+  { label: string; cor: string; Icone: React.ComponentType<{ className?: string }> }
+> = {
+  CRITICA: {
+    label: 'CRÍTICA',
+    cor: 'bg-rose-600 text-white',
+    Icone: ShieldAlert,
+  },
+  ALTA: {
+    label: 'ALTA',
+    cor: 'bg-orange-600 text-white',
+    Icone: AlertTriangle,
+  },
+  MEDIA: {
+    label: 'MÉDIA',
+    cor: 'bg-amber-500 text-slate-950',
+    Icone: AlertCircle,
+  },
+  BAIXA: {
+    label: 'BAIXA',
+    cor: 'bg-sky-600 text-white',
+    Icone: Info,
+  },
+};
+
 export const PainelDiagnostico: React.FC<PainelProps> = ({
   formData,
   auditoria,
   statusLiberacao,
-  pendencias,
   onAplicarAlteracoes,
   onRevisaoManualSemAlterar,
   onTrocarFicha,
@@ -55,7 +83,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
   const calcularDiasAntecedencia = () => {
     const hoje = new Date();
     hoje.setHours(0, 0, 0, 0);
-    const dataServ = new Date(`${formData.dataAtividade}T12:00:00`);
+    const dataServ = new Date(formData.dataAtividade + 'T12:00:00');
     const diffTempo = dataServ.getTime() - hoje.getTime();
     return Math.ceil(diffTempo / (1000 * 60 * 60 * 24));
   };
@@ -64,22 +92,25 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
 
   const statusConfig = {
     LIBERADO: {
-      corBg: 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300',
+      borda: 'border-emerald-500',
+      badgeBg: 'bg-emerald-600 text-white',
       Icone: CheckCircle2,
       tag: 'PRONTO PARA ENVIO',
       desc: 'Todos os controles obrigatórios foram contemplados na análise.',
     },
     LIBERADO_RESSALVAS: {
-      corBg: 'bg-amber-950/40 border-amber-500/40 text-amber-300',
+      borda: 'border-amber-500',
+      badgeBg: 'bg-amber-500 text-slate-950',
       Icone: AlertCircle,
       tag: 'AJUSTES RECOMENDADOS',
-      desc: 'Revise os pontos de melhoria abaixo e aplique as alterações antes da revisão manual.',
+      desc: 'Toque em "Aplicar Alterações" para gerar a nova APR corrigida e revisar camada por camada.',
     },
     NAO_LIBERAR: {
-      corBg: 'bg-rose-950/40 border-rose-500/40 text-rose-300',
+      borda: 'border-rose-500',
+      badgeBg: 'bg-rose-600 text-white',
       Icone: ShieldAlert,
       tag: 'NÃO LIBERAR AINDA',
-      desc: 'Existem pontos críticos obrigatórios que precisam ser corrigidos.',
+      desc: 'Existem pontos críticos obrigatórios que precisam ser corrigidos antes da liberação.',
     },
   }[statusLiberacao];
 
@@ -88,7 +119,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
   const { corpo } = gerarComunicacaoComissao(
     formData,
     statusLiberacao,
-    pendencias,
+    auditoria.pendencias,
     nomeRevisor,
     auditoria.pontosPositivos
   );
@@ -102,7 +133,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
   const handleEnviarWhatsApp = () => {
     const textoCodificado = encodeURIComponent(corpo);
     window.open(
-      `https://api.whatsapp.com/send?text=${textoCodificado}`,
+      'https://api.whatsapp.com/send?text=' + textoCodificado,
       '_blank'
     );
   };
@@ -115,86 +146,143 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
     }
   };
 
-  const criticas = pendencias.filter(
-    (p) => p.includes('[Crítica]') || p.includes('[CRITICA]')
-  );
-  const melhorias = pendencias.filter(
-    (p) => !p.includes('[Crítica]') && !p.includes('[CRITICA]')
-  );
-
-  const fichaAtualObj = CATALOGO_ALTO_RISCO.find(
-    (f) => f.id === auditoria.fichaPrincipalId
-  );
+  const renderItemPendencia = (item: PendenciaAuditoria) => {
+    const cfg = BADGE_SEVERIDADE[item.nivel];
+    const IconeItem = cfg.Icone;
+    return (
+      <li
+        key={item.id}
+        className="p-3 rounded-2xl border space-y-1.5"
+        style={{
+          backgroundColor: 'var(--bg-subtle)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span
+            className={
+              'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ' +
+              cfg.cor
+            }
+          >
+            <IconeItem className="w-3 h-3" />
+            <span>{cfg.label}</span>
+          </span>
+          <span className="text-[11px] font-semibold opacity-75">
+            {item.etapaAlvo ? 'Etapa ' + item.etapaAlvo + ' · ' : ''}
+            {item.referenciaDC82}
+          </span>
+        </div>
+        <p className="texto-leitura leading-relaxed">{item.mensagem}</p>
+      </li>
+    );
+  };
 
   const itensChecklistTM = [
     {
       id: 'ficha',
-      texto: `Confirmar vínculo com a ficha: ${auditoria.fichaPrincipalNome}`,
+      texto: 'Confirmar vínculo com a ficha: ' + auditoria.fichaPrincipalNome,
     },
     {
       id: 'etapas',
       texto:
-        'Verificar se o passo a passo tem começo (preparação), meio (execução) e fim (limpeza)',
+        'Conferir se o passo a passo tem começo (preparação), meio (execução) e fim (limpeza)',
     },
     {
       id: 'responsaveis',
-      texto: 'Conferir se cada etapa possui um irmão responsável nominal definido',
+      texto: 'Verificar se cada etapa possui um irmão responsável nominal definido',
     },
     {
       id: 'dc80',
-      texto: `Repassar os ${auditoria.esbocosRecomendados.length} esboço(s) do DC-80 com o encarregado da equipe`,
+      texto:
+        'Repassar os ' +
+        auditoria.esbocosRecomendados.length +
+        ' esboço(s) do DC-80 com o encarregado da equipe',
     },
     {
       id: 'impressao',
-      texto: `Conferir na versão impressa (${auditoria.comunicacao.paginasEstimadas} pág.) se a fonte está legível`,
+      texto:
+        'Conferir no Visualizador (' +
+        auditoria.comunicacao.paginasEstimadas +
+        ' pág.) se toda a APR está legível',
     },
   ];
-
-  const toggleCheck = (id: string) => {
-    setChecklistTM((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
 
   return (
     <div className="space-y-4">
       {diasAntecedencia < 15 && (
-        <div className="p-3.5 rounded-2xl bg-sky-950/50 border border-sky-500/30 text-sky-200 text-xs leading-relaxed flex items-start gap-3">
-          <CalendarClock className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
-          <div>
-            <strong className="font-semibold text-white">
+        <div
+          className="p-3.5 rounded-2xl border flex items-start gap-3"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--brand-primary)',
+          }}
+        >
+          <CalendarClock
+            className="w-5 h-5 shrink-0 mt-0.5"
+            style={{ color: 'var(--brand-primary)' }}
+          />
+          <div className="texto-leitura leading-relaxed">
+            <strong>
               Lembrete de planejamento ({diasAntecedencia} dias para o serviço):
             </strong>{' '}
-            O prazo ideal de envio é 15 dias antes da atividade, mas você pode
-            concluir a análise e gerar o PDF normalmente.
+            O prazo ideal é 15 dias antes da atividade, mas você pode concluir a
+            revisão e gerar o PDF normalmente.
           </div>
         </div>
       )}
 
-      {/* 1. Status + Ficha de Trabalho Identificada */}
-      <div className={`p-4 rounded-2xl border space-y-3 ${statusConfig.corBg}`}>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <StatusIcone className="w-5 h-5 shrink-0" />
-            <span className="font-bold text-sm tracking-wide">
-              {statusConfig.tag}
-            </span>
-          </div>
-          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-black/30 border border-white/10">
+      {/* Status + Ficha Identificada */}
+      <div
+        className={'p-4 rounded-3xl border-2 space-y-3 shadow-sm ' + statusConfig.borda}
+        style={{ backgroundColor: 'var(--bg-card)' }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={
+              'inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold ' +
+              statusConfig.badgeBg
+            }
+          >
+            <StatusIcone className="w-4 h-4 shrink-0" />
+            <span>{statusConfig.tag}</span>
+          </span>
+          <span
+            className="text-xs font-bold px-2.5 py-1 rounded-lg border"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
             {formData.formulario}
           </span>
         </div>
-        <p className="text-xs opacity-90 leading-relaxed">{statusConfig.desc}</p>
 
-        <div className="bg-black/30 border border-white/10 rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
-              <FolderCheck className="w-3.5 h-3.5" />
-              <span>Ficha de Trabalho Identificada</span>
-            </span>
-          </div>
+        <p className="texto-leitura leading-relaxed">{statusConfig.desc}</p>
+
+        <div
+          className="rounded-2xl p-3 border space-y-1.5"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          <span
+            className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5"
+            style={{ color: 'var(--brand-primary)' }}
+          >
+            <FolderCheck className="w-3.5 h-3.5" />
+            <span>Ficha de Trabalho Principal</span>
+          </span>
           <select
             value={auditoria.fichaPrincipalId}
             onChange={(e) => onTrocarFicha(e.target.value)}
-            className="w-full bg-slate-950/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-medium focus:border-sky-400 outline-none"
+            className="w-full rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-primary)',
+            }}
           >
             {CATALOGO_ALTO_RISCO.map((f) => (
               <option key={f.id} value={f.id}>
@@ -206,138 +294,59 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       </div>
 
-      {/* 2. Avaliação de Clareza, Passo a Passo e Impressão */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
-          <FileCheck2 className="w-4 h-4 text-sky-400" />
-          <h4 className="text-white font-bold text-sm">
-            Clareza, Estrutura e Legibilidade
-          </h4>
+      {/* Diagnóstico Técnico por Severidade */}
+      <div
+        className="rounded-3xl border p-4 space-y-3 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <div
+          className="flex items-center justify-between border-b pb-2.5"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <h3 className="font-bold text-sm flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+            <span>Diagnóstico Técnico da APR ({auditoria.pendencias.length})</span>
+          </h3>
         </div>
 
-        <div className="space-y-2.5 text-xs">
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-2.5">
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${
-                auditoria.comunicacao.claraParaQualquerPessoa
-                  ? 'bg-emerald-400'
-                  : 'bg-amber-400'
-              }`}
-            />
-            <div>
-              <p className="font-semibold text-white">
-                Compreensão para qualquer voluntário
-              </p>
-              <p className="text-slate-300 mt-0.5 leading-relaxed">
-                {auditoria.comunicacao.parecerClareza}
-              </p>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-2.5">
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${
-                auditoria.comunicacao.possuiComecoMeioFim
-                  ? 'bg-emerald-400'
-                  : 'bg-amber-400'
-              }`}
-            />
-            <div>
-              <p className="font-semibold text-white">
-                Passo a passo (Começo, Meio e Fim)
-              </p>
-              <p className="text-slate-300 mt-0.5 leading-relaxed">
-                {auditoria.comunicacao.parecerEstrutura}
-              </p>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-2.5">
-            <Printer className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-white">
-                Impressão ({auditoria.comunicacao.paginasEstimadas} página
-                {auditoria.comunicacao.paginasEstimadas > 1 ? 's' : ''})
-              </p>
-              <p className="text-slate-300 mt-0.5 leading-relaxed">
-                {auditoria.comunicacao.parecerImpressao}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Pontos Críticos, Pontos a Melhorar e Pontos Positivos */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <h4 className="text-white font-bold text-sm flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>Diagnóstico Técnico da APR</span>
-          </h4>
-        </div>
-
-        {criticas.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
-              Pontos Críticos que Não Podem Faltar ({criticas.length})
-            </p>
-            <ul className="space-y-2 text-xs text-slate-200">
-              {criticas.map((item, idx) => (
-                <li
-                  key={idx}
-                  className="flex items-start gap-2.5 bg-rose-950/25 p-3 rounded-xl border border-rose-500/30 leading-relaxed"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0 mt-1.5" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {melhorias.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-              Pontos a Melhorar · DC-82 ({melhorias.length})
-            </p>
-            <ul className="space-y-2 text-xs text-slate-200">
-              {melhorias.map((item, idx) => (
-                <li
-                  key={idx}
-                  className="flex items-start gap-2.5 bg-slate-950 p-3 rounded-xl border border-amber-500/25 leading-relaxed"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0 mt-1.5" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {pendencias.length === 0 && (
-          <div className="p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/25 text-xs text-emerald-200 flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+        {auditoria.pendencias.length > 0 ? (
+          <ul className="space-y-2.5">
+            {auditoria.pendencias.map((item) => renderItemPendencia(item))}
+          </ul>
+        ) : (
+          <div className="p-3 rounded-2xl bg-emerald-600/15 border border-emerald-500/40 texto-leitura flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
-              Nenhuma pendência crítica ou melhoria pendente nesta APR.
+              Nenhuma pendência pendente. A APR atende aos critérios do manual DC-82.
             </span>
           </div>
         )}
 
         {auditoria.pontosPositivos.length > 0 && (
-          <div className="space-y-2 pt-1 border-t border-slate-800/80">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+          <div
+            className="space-y-2 pt-2 border-t"
+            style={{ borderColor: 'var(--border-color)' }}
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />
               <span>
                 Pontos Positivos Já Atendidos ({auditoria.pontosPositivos.length})
               </span>
             </p>
-            <ul className="space-y-1.5 text-xs text-slate-300">
+            <ul className="space-y-1.5">
               {auditoria.pontosPositivos.map((ok, idx) => (
                 <li
                   key={idx}
-                  className="flex items-start gap-2 bg-slate-950/70 px-3 py-2 rounded-xl border border-slate-800/80"
+                  className="flex items-start gap-2 px-3 py-2 rounded-xl border texto-leitura"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-color)',
+                  }}
                 >
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <span>{ok}</span>
                 </li>
               ))}
@@ -346,66 +355,111 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         )}
       </div>
 
-      {/* 4. Dossiê da Atividade + Esboços DC-80 */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5">
-        <div className="border-b border-slate-800 pb-2.5">
-          <h4 className="text-white font-bold text-sm">
-            Dossiê Necessário para a Atividade
-          </h4>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Controles obrigatórios da ficha e esboços DC-80 para instrução da equipe
-          </p>
+      {/* Clareza e Impressão */}
+      <div
+        className="rounded-3xl border p-4 space-y-2.5 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <div
+          className="flex items-center gap-2 border-b pb-2"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <FileCheck2
+            className="w-4 h-4"
+            style={{ color: 'var(--brand-primary)' }}
+          />
+          <h3 className="font-bold text-sm">Clareza e Legibilidade Impressa</h3>
         </div>
 
-        {fichaAtualObj && (
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
-              Requisitos Essenciais ({fichaAtualObj.nomeFicha.split('—')[0].trim()})
-            </p>
-            <div className="space-y-1.5 text-xs text-slate-300">
-              {fichaAtualObj.controlesCriticos.map((c, idx) => (
-                <div
-                  key={idx}
-                  className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-2"
-                >
-                  <span className="text-sky-400 font-bold">•</span>
-                  <span>{c.textoAutoCorrecao}</span>
-                </div>
-              ))}
+        <div className="space-y-2 texto-leitura">
+          <div
+            className="p-3 rounded-2xl border flex items-start gap-2.5"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <Printer
+              className="w-4 h-4 shrink-0 mt-1"
+              style={{ color: 'var(--brand-primary)' }}
+            />
+            <div>
+              <p className="font-bold">
+                Estimativa de Impressão ({auditoria.comunicacao.paginasEstimadas}{' '}
+                página{auditoria.comunicacao.paginasEstimadas > 1 ? 's' : ''})
+              </p>
+              <p className="opacity-85 mt-0.5">
+                {auditoria.comunicacao.parecerImpressao}
+              </p>
             </div>
-          </div>
-        )}
-
-        <div className="space-y-2">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
-            Esboços de Segurança DC-80 (Toque para ver Resumo e Íntegra)
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {auditoria.esbocosRecomendados.map((esb, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => abrirEsboco(esb)}
-                className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700/80 text-sky-300 text-xs font-medium transition-colors flex items-center gap-2 text-left"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span>{esb}</span>
-              </button>
-            ))}
           </div>
         </div>
       </div>
 
-      {/* 5. Comunicação para a Comissão (E-mail / WhatsApp) */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <h4 className="text-white font-bold text-sm">
-            Mensagem para a Comissão (CF)
-          </h4>
-          <span className="text-[11px] text-slate-400">Pronta para envio</span>
+      {/* Esboços DC-80 Baixáveis */}
+      <div
+        className="rounded-3xl border p-4 space-y-2.5 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <div
+          className="border-b pb-2"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <h3 className="font-bold text-sm">
+            Esboços DC-80 Recomendados (Toque para abrir e baixar)
+          </h3>
         </div>
 
-        <pre className="whitespace-pre-wrap font-sans text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-3 max-h-44 overflow-y-auto leading-relaxed">
+        <div className="flex flex-wrap gap-2">
+          {auditoria.esbocosRecomendados.map((esb, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => abrirEsboco(esb)}
+              className="px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 text-left transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--brand-primary)',
+              }}
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>{esb}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Mensagem para a Comissão (CF) */}
+      <div
+        className="rounded-3xl border p-4 space-y-3 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <div
+          className="flex items-center justify-between border-b pb-2"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <h3 className="font-bold text-sm">
+            Mensagem para a Comissão (com citações DC-82)
+          </h3>
+        </div>
+
+        <pre
+          className="whitespace-pre-wrap font-sans texto-leitura border rounded-2xl p-3 max-h-48 overflow-y-auto leading-relaxed"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
           {corpo}
         </pre>
 
@@ -413,11 +467,15 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
           <button
             type="button"
             onClick={handleCopiarEmail}
-            className="w-full py-3 px-3 rounded-xl font-semibold text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white flex items-center justify-center gap-2 transition-all"
+            className="w-full py-3 px-3 rounded-xl font-bold text-xs border flex items-center justify-center gap-2"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-color)',
+            }}
           >
             {copiado ? (
               <>
-                <Check className="w-4 h-4 text-emerald-400" />
+                <Check className="w-4 h-4 text-emerald-600" />
                 <span>E-mail Copiado</span>
               </>
             ) : (
@@ -431,7 +489,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
           <button
             type="button"
             onClick={handleEnviarWhatsApp}
-            className="w-full py-3 px-3 rounded-xl font-semibold text-xs bg-emerald-700 hover:bg-emerald-600 text-white flex items-center justify-center gap-2 transition-all"
+            className="w-full py-3 px-3 rounded-xl font-bold text-xs bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-2"
           >
             <MessageSquare className="w-4 h-4" />
             <span>Enviar no WhatsApp</span>
@@ -439,13 +497,23 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       </div>
 
-      {/* 6. Checklist do TM */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
-        <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
-          <ClipboardList className="w-4 h-4 text-sky-400" />
-          <h4 className="text-white font-bold text-sm">
-            Checklist do TM antes de Liberar
-          </h4>
+      {/* Checklist do TM */}
+      <div
+        className="rounded-3xl border p-4 space-y-2.5 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <div
+          className="flex items-center gap-2 border-b pb-2"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <ClipboardList
+            className="w-4 h-4"
+            style={{ color: 'var(--brand-primary)' }}
+          />
+          <h3 className="font-bold text-sm">Checklist Rápido do TM</h3>
         </div>
 
         <div className="space-y-2">
@@ -455,17 +523,25 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => toggleCheck(item.id)}
-                className={`w-full text-left p-3 rounded-xl border text-xs flex items-start gap-2.5 transition-colors ${
-                  marcado
-                    ? 'bg-emerald-950/20 border-emerald-500/30 text-slate-400 line-through'
-                    : 'bg-slate-950 border-slate-800 text-slate-200 hover:border-slate-700'
-                }`}
+                onClick={() =>
+                  setChecklistTM((prev) => ({
+                    ...prev,
+                    [item.id]: !prev[item.id],
+                  }))
+                }
+                className={
+                  'w-full text-left p-3 rounded-2xl border texto-leitura flex items-start gap-2.5 ' +
+                  (marcado ? 'opacity-60 line-through' : '')
+                }
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-color)',
+                }}
               >
                 {marcado ? (
-                  <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0 mt-1" />
                 ) : (
-                  <Square className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                  <Square className="w-4 h-4 opacity-50 shrink-0 mt-1" />
                 )}
                 <span>{item.texto}</span>
               </button>
@@ -474,12 +550,13 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       </div>
 
-      {/* 7. Botão Principal: Aplicar Alterações -> Revisão Manual */}
+      {/* Botões de Ação */}
       <div className="space-y-2.5 pt-1">
         <button
           type="button"
           onClick={onAplicarAlteracoes}
-          className="w-full py-4 px-4 rounded-2xl font-bold text-sm bg-sky-600 hover:bg-sky-500 text-white flex items-center justify-center gap-2.5 shadow-lg shadow-sky-950/50 active:scale-[0.99] transition-all"
+          className="w-full py-4 px-4 rounded-2xl font-bold text-sm text-white flex items-center justify-center gap-2.5 shadow-lg active:scale-[0.99] transition-all"
+          style={{ backgroundColor: 'var(--brand-primary)' }}
         >
           <Wand2 className="w-4 h-4" />
           <span>Aplicar Alterações e Ir para Revisão Manual</span>
@@ -488,7 +565,11 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         <button
           type="button"
           onClick={onRevisaoManualSemAlterar}
-          className="w-full py-3 px-4 rounded-xl font-semibold text-xs bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 flex items-center justify-center gap-2 transition-all"
+          className="w-full py-3 px-4 rounded-xl font-bold text-xs border flex items-center justify-center gap-2"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-color)',
+          }}
         >
           <FileEdit className="w-3.5 h-3.5" />
           <span>Abrir Revisão Manual sem aplicar melhorias</span>

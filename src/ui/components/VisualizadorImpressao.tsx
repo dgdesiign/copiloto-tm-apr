@@ -28,19 +28,20 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
   legivelParaImpressao,
   onVoltarRevisao,
 }) => {
-  const nomePadrao = `APR_${formData.formulario}_${(
-    formData.predio || 'Salao_do_Reino'
-  )
-    .trim()
-    .replace(/\s+/g, '_')}.pdf`;
+  const nomePadrao =
+    'APR_' +
+    formData.formulario +
+    '_' +
+    (formData.predio || 'Salao_do_Reino').trim().replace(/\s+/g, '_') +
+    '.pdf';
 
   const [nomeArquivo, setNomeArquivo] = useState(nomePadrao);
   const [mensagemStatus, setMensagemStatus] = useState<string | null>(null);
 
   const blobUrl = useMemo(() => {
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+    const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
     return URL.createObjectURL(blob);
-  }, [pdfBytes]);
+  }, [new Uint8Array(pdfBytes)]);
 
   useEffect(() => {
     return () => {
@@ -50,7 +51,7 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
 
   const garantirExtensaoPdf = (nome: string) => {
     const limpo = nome.trim() || nomePadrao;
-    return limpo.toLowerCase().endsWith('.pdf') ? limpo : `${limpo}.pdf`;
+    return limpo.toLowerCase().endsWith('.pdf') ? limpo : limpo + '.pdf';
   };
 
   const handleImprimir = () => {
@@ -67,7 +68,7 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
 
   const handleBaixar = async () => {
     const finalName = garantirExtensaoPdf(nomeArquivo);
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+    const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
 
     const picker = (
       window as unknown as {
@@ -94,7 +95,7 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         const writable = await handle.createWritable();
         await writable.write(blob);
         await writable.close();
-        setMensagemStatus(`Arquivo salvo com sucesso: ${finalName}`);
+        setMensagemStatus('Arquivo salvo na pasta escolhida: ' + finalName);
         return;
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
@@ -105,12 +106,12 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
     link.href = blobUrl;
     link.download = finalName;
     link.click();
-    setMensagemStatus(`Download iniciado: ${finalName}`);
+    setMensagemStatus('Download iniciado: ' + finalName);
   };
 
   const handleCompartilhar = async () => {
     const finalName = garantirExtensaoPdf(nomeArquivo);
-    const arquivo = new File([pdfBytes], finalName, {
+    const arquivo = new File([new Uint8Array(pdfBytes)], finalName, {
       type: 'application/pdf',
     });
 
@@ -121,11 +122,11 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
     ) {
       try {
         await navigator.share({
-          title: `APR ${formData.formulario} — ${formData.predio}`,
-          text: `Análise de Risco revisada: ${formData.servico}`,
+          title: 'APR ' + formData.formulario + ' — ' + formData.predio,
+          text: 'Análise de Risco revisada: ' + formData.servico,
           files: [arquivo],
         });
-        setMensagemStatus('Arquivo compartilhado.');
+        setMensagemStatus('Arquivo compartilhado com sucesso.');
         return;
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
@@ -133,11 +134,11 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
     }
 
     setMensagemStatus(
-      'Compartilhamento direto indisponível neste navegador. Use "Baixar" e envie pelo WhatsApp ou E-mail.'
+      'Compartilhamento direto indisponível neste navegador. Use "Baixar" e anexe no WhatsApp ou Google Drive.'
     );
   };
 
-  const etapasPorPagina = 4;
+  const etapasPorPagina = formData.formulario === 'DC-83' ? 5 : 4;
   const paginasSimuladas = Array.from({ length: totalPages }, (_, idx) =>
     formData.etapas.slice(idx * etapasPorPagina, (idx + 1) * etapasPorPagina)
   );
@@ -148,62 +149,67 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         <button
           type="button"
           onClick={onVoltarRevisao}
-          className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-300 flex items-center gap-1.5"
+          className="px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-color)',
+          }}
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Voltar à Revisão Manual</span>
         </button>
 
-        <span className="text-xs font-bold px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300">
+        <span
+          className="text-xs font-bold px-3 py-1.5 rounded-xl text-white"
+          style={{ backgroundColor: 'var(--brand-primary)' }}
+        >
           {totalPages} {totalPages === 1 ? 'Página' : 'Páginas'}
         </span>
       </div>
 
-      {/* Indicador de Legibilidade e Memória */}
       <div
-        className={`p-4 rounded-2xl border space-y-1.5 ${
-          legivelParaImpressao
-            ? 'bg-emerald-950/35 border-emerald-500/35 text-emerald-200'
-            : 'bg-amber-950/35 border-amber-500/35 text-amber-200'
-        }`}
+        className={
+          'p-4 rounded-3xl border-2 space-y-1.5 ' +
+          (legivelParaImpressao ? 'border-emerald-500' : 'border-amber-500')
+        }
+        style={{ backgroundColor: 'var(--bg-card)' }}
       >
         <div className="flex items-center gap-2 font-bold text-xs">
           {legivelParaImpressao ? (
             <>
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>
-                Visualização pronta em memória · Fonte legível para impressão
+                Prévia pronta em memória · Fonte legível para impressão
               </span>
             </>
           ) : (
             <>
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
               <span>
-                Atenção: há células extensas que podem reduzir a letra na
-                impressão
+                Atenção: há células extensas que podem reduzir a letra na folha
               </span>
             </>
           )}
         </div>
-        <p className="text-[11px] opacity-90 leading-relaxed">
-          Nenhum arquivo foi salvo no seu aparelho ainda. Confira as páginas
-          abaixo e escolha <strong>Imprimir</strong>, <strong>Baixar</strong>{' '}
-          ou <strong>Compartilhar</strong> somente se estiver de acordo.
+        <p className="texto-leitura opacity-85 leading-relaxed">
+          Nenhum arquivo foi baixado ainda. Confira as páginas abaixo e toque em{' '}
+          <strong>Imprimir</strong>, <strong>Baixar</strong> ou{' '}
+          <strong>Compartilhar</strong> quando estiver satisfeito.
         </p>
       </div>
 
-      {/* Pré-visualização Página a Página (Legível no Celular) */}
       <div className="space-y-3">
         <div className="flex items-center justify-between px-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Pré-visualização das Páginas ({formData.formulario}{' '}
+          <span className="text-xs font-bold uppercase tracking-wider opacity-75">
+            Pré-visualização ({formData.formulario}{' '}
             {usedOfficialTemplate ? '· Modelo Oficial' : ''})
           </span>
           <a
             href={blobUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs text-sky-400 hover:text-sky-300 font-semibold flex items-center gap-1"
+            className="text-xs font-bold flex items-center gap-1 underline"
+            style={{ color: 'var(--brand-primary)' }}
           >
             <span>Abrir PDF Nativo</span>
             <ExternalLink className="w-3.5 h-3.5" />
@@ -213,12 +219,12 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         {paginasSimuladas.map((etapasPag, pageIdx) => (
           <div
             key={pageIdx}
-            className="bg-white text-slate-900 rounded-2xl p-4 shadow-xl border border-slate-300 space-y-3"
+            className="bg-white text-slate-900 rounded-2xl p-4 shadow-md border border-slate-300 space-y-3"
           >
             <div className="flex items-center justify-between border-b border-slate-300 pb-2">
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  Formulário {formData.formulario} · Versão Editável
+                  Formulário {formData.formulario} · Prévia de Impressão
                 </p>
                 <h4 className="text-xs font-bold text-slate-900">
                   {formData.servico}
@@ -254,17 +260,17 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 texto-leitura">
               {etapasPag.map((etapa) => (
                 <div
                   key={etapa.numero}
-                  className="border border-slate-300 rounded-xl p-2.5 text-[11px] space-y-1 bg-slate-50/70"
+                  className="border border-slate-300 rounded-xl p-2.5 space-y-1 bg-slate-50"
                 >
                   <div className="flex justify-between gap-2 font-bold text-slate-900">
                     <span>
                       {etapa.numero}ª Etapa — {etapa.etapaServico}
                     </span>
-                    <span className="text-[10px] text-slate-600 shrink-0">
+                    <span className="text-[11px] text-slate-600 shrink-0">
                       Resp.: {etapa.responsavel}
                     </span>
                   </div>
@@ -307,41 +313,67 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         ))}
       </div>
 
-      {/* Nome do Arquivo para Baixar / Compartilhar */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
-        <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-          <FileText className="w-4 h-4 text-sky-400" />
-          <span>Nome do arquivo PDF (edite se quiser antes de baixar)</span>
+      <div
+        className="rounded-2xl border p-4 space-y-2"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <label className="flex items-center gap-1.5 text-xs font-bold">
+          <FileText
+            className="w-4 h-4"
+            style={{ color: 'var(--brand-primary)' }}
+          />
+          <span>Nome do arquivo PDF (edite se desejar antes de baixar)</span>
         </label>
         <input
           type="text"
           value={nomeArquivo}
           onChange={(e) => setNomeArquivo(e.target.value)}
-          className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:border-sky-500 outline-none"
+          className="w-full rounded-xl p-2.5 text-xs font-semibold border outline-none"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-color)',
+            color: 'var(--text-primary)',
+          }}
         />
       </div>
 
       {mensagemStatus && (
-        <div className="p-3 rounded-xl bg-sky-950/60 border border-sky-500/40 text-xs text-sky-200">
+        <div
+          className="p-3 rounded-xl border text-xs font-semibold"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--brand-primary)',
+          }}
+        >
           {mensagemStatus}
         </div>
       )}
 
-      {/* Botões Finais: Imprimir, Baixar e Compartilhar */}
       <div className="grid grid-cols-3 gap-2.5 pt-1">
         <button
           type="button"
           onClick={handleImprimir}
-          className="py-3.5 px-2 rounded-2xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white flex flex-col items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
+          className="py-3.5 px-2 rounded-2xl font-bold text-xs border flex flex-col items-center justify-center gap-1.5"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-color)',
+          }}
         >
-          <Printer className="w-4 h-4 text-sky-400" />
+          <Printer
+            className="w-4 h-4"
+            style={{ color: 'var(--brand-primary)' }}
+          />
           <span>Imprimir</span>
         </button>
 
         <button
           type="button"
           onClick={handleBaixar}
-          className="py-3.5 px-2 rounded-2xl font-bold text-xs bg-sky-600 hover:bg-sky-500 text-white flex flex-col items-center justify-center gap-1.5 shadow-lg shadow-sky-950/40 active:scale-[0.98] transition-all"
+          className="py-3.5 px-2 rounded-2xl font-bold text-xs text-white flex flex-col items-center justify-center gap-1.5 shadow-md"
+          style={{ backgroundColor: 'var(--brand-primary)' }}
         >
           <Download className="w-4 h-4" />
           <span>Baixar</span>
@@ -350,7 +382,7 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         <button
           type="button"
           onClick={handleCompartilhar}
-          className="py-3.5 px-2 rounded-2xl font-bold text-xs bg-emerald-600 hover:bg-emerald-500 text-white flex flex-col items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/40 active:scale-[0.98] transition-all"
+          className="py-3.5 px-2 rounded-2xl font-bold text-xs bg-emerald-600 hover:bg-emerald-500 text-white flex flex-col items-center justify-center gap-1.5 shadow-md"
         >
           <Share2 className="w-4 h-4" />
           <span>Compartilhar</span>

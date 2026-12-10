@@ -1,15 +1,10 @@
-import React, { useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
+import React, { useEffect, useState } from 'react';
 import {
-  Copy,
-  Trash2,
+  CopyPlus,
   FolderOpen,
   Search,
-  Download,
-  Upload,
-  Calendar,
-  MapPin,
-  FileCheck2,
+  Star,
+  Trash2,
 } from 'lucide-react';
 import { db, APRRegistro } from '../../core/database/db';
 
@@ -22,192 +17,181 @@ export const HistoricoAPR: React.FC<HistoricoProps> = ({
   onAbrirAPR,
   onDuplicarAPR,
 }) => {
+  const [registros, setRegistros] = useState<APRRegistro[]>([]);
   const [busca, setBusca] = useState('');
-  const [filtroForm, setFiltroForm] = useState<'TODOS' | 'DC-85' | 'DC-83'>(
-    'TODOS'
-  );
+  const [somenteModelos, setSomenteModelos] = useState(false);
 
-  const registros = useLiveQuery(
-    () => db.aprs.orderBy('dataAtualizacao').reverse().toArray(),
-    []
-  );
+  const carregar = async () => {
+    const lista = await db.aprs.orderBy('dataAtualizacao').reverse().toArray();
+    setRegistros(lista);
+  };
 
-  const filtrados = (registros ?? []).filter((item) => {
-    const bateForm = filtroForm === 'TODOS' || item.formulario === filtroForm;
-    const q = busca.toLowerCase().trim();
-    if (!q) return bateForm;
+  useEffect(() => {
+    carregar();
+  }, []);
+
+  const toggleModeloAprovado = async (reg: APRRegistro) => {
+    await db.aprs.update(reg.id, {
+      modeloAprovado: !reg.modeloAprovado,
+    });
+    await carregar();
+  };
+
+  const excluirRegistro = async (id: string) => {
+    await db.aprs.delete(id);
+    await carregar();
+  };
+
+  const filtrados = registros.filter((r) => {
+    if (somenteModelos && !r.modeloAprovado) return false;
+    if (!busca.trim()) return true;
+    const q = busca.toLowerCase();
     return (
-      bateForm &&
-      (item.servico.toLowerCase().includes(q) ||
-        item.predio.toLowerCase().includes(q) ||
-        item.encarregado.toLowerCase().includes(q))
+      r.predio.toLowerCase().includes(q) ||
+      r.servico.toLowerCase().includes(q) ||
+      r.formulario.toLowerCase().includes(q)
     );
   });
 
-  const handleExcluir = async (id: string, titulo: string) => {
-    if (!window.confirm(`Excluir permanentemente a APR "${titulo}"?`)) return;
-    await db.aprs.delete(id);
-  };
-
-  const handleExportarBackup = async () => {
-    const todos = await db.aprs.toArray();
-    const blob = new Blob([JSON.stringify(todos, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Copiloto_TM_Backup_${new Date()
-      .toISOString()
-      .slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportarBackup = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as APRRegistro[];
-      if (!Array.isArray(parsed)) throw new Error('Formato inválido');
-      await db.aprs.bulkPut(parsed);
-      alert(`${parsed.length} APR(s) importada(s) com sucesso.`);
-    } catch {
-      alert('Arquivo inválido. Selecione um backup JSON do Copiloto TM.');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
   return (
     <div className="space-y-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+      <div
+        className="rounded-3xl border p-4 space-y-3 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 opacity-50 absolute left-3 top-3" />
           <input
             type="text"
+            placeholder="Buscar por Salão do Reino, serviço ou formulário..."
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por prédio, serviço ou responsável..."
-            className="w-full pl-10 pr-3 py-2.5 text-sm bg-slate-950 border border-slate-800 rounded-xl text-white focus:border-sky-500 outline-none"
+            className="w-full pl-9 pr-3 py-2.5 rounded-xl border text-xs outline-none"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-primary)',
+            }}
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="flex gap-1.5">
-            {(['TODOS', 'DC-85', 'DC-83'] as const).map((tipo) => (
-              <button
-                key={tipo}
-                type="button"
-                onClick={() => setFiltroForm(tipo)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-                  filtroForm === tipo
-                    ? 'bg-sky-600 text-white border-sky-500'
-                    : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
-                }`}
-              >
-                {tipo === 'TODOS' ? 'Todos' : tipo}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportarBackup}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Exportar</span>
-            </button>
-            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              <span>Importar</span>
-              <input
-                type="file"
-                accept="application/json"
-                onChange={handleImportarBackup}
-                className="hidden"
-              />
-            </label>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setSomenteModelos(!somenteModelos)}
+          className={
+            'px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 ' +
+            (somenteModelos ? 'text-white' : '')
+          }
+          style={{
+            backgroundColor: somenteModelos
+              ? 'var(--brand-primary)'
+              : 'var(--bg-subtle)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          <Star className="w-3.5 h-3.5" />
+          <span>Filtrar Modelos Aprovados</span>
+        </button>
       </div>
 
       {filtrados.length === 0 ? (
-        <div className="bg-slate-900/60 border border-dashed border-slate-800 rounded-2xl p-8 text-center space-y-2">
-          <FileCheck2 className="w-8 h-8 text-slate-600 mx-auto" />
-          <p className="text-sm font-medium text-slate-300">
-            Nenhuma APR salva no aparelho
-          </p>
-          <p className="text-xs text-slate-500">
-            Todas as análises revisadas ficam salvas automaticamente aqui para
-            reutilização offline.
-          </p>
+        <div
+          className="rounded-3xl border p-8 text-center texto-leitura opacity-75"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          Nenhuma APR encontrada no histórico local.
         </div>
       ) : (
         <div className="space-y-3">
-          {filtrados.map((item) => (
+          {filtrados.map((reg) => (
             <div
-              key={item.id}
-              className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3"
+              key={reg.id}
+              className="rounded-3xl border p-4 space-y-3 shadow-sm"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+              }}
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-sky-950 border border-sky-800/60 text-sky-400">
-                      {item.formulario}
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className="text-[11px] font-bold px-2 py-0.5 rounded text-white"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      {reg.formulario}
                     </span>
-                    <span className="text-[11px] text-slate-400">
-                      {item.etapas.length} etapa(s)
+                    {reg.modeloAprovado && (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-500 text-slate-950">
+                        Modelo Aprovado
+                      </span>
+                    )}
+                    <span className="text-xs opacity-70">
+                      {reg.dataAtividade.split('-').reverse().join('/')}
                     </span>
                   </div>
-                  <h3 className="text-sm font-semibold text-white">
-                    {item.servico}
-                  </h3>
+                  <h4 className="font-bold text-sm mt-1">{reg.servico}</h4>
+                  <p className="texto-leitura opacity-80">{reg.predio}</p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => handleExcluir(item.id, item.servico)}
-                  className="p-2 text-slate-500 hover:text-rose-400 rounded-lg transition-colors"
-                  aria-label="Excluir registro"
+                  onClick={() => toggleModeloAprovado(reg)}
+                  className={
+                    'p-2 rounded-xl border ' +
+                    (reg.modeloAprovado ? 'text-amber-500' : 'opacity-45')
+                  }
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-color)',
+                  }}
+                  title="Marcar como Modelo Aprovado"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Star className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                  {item.predio}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                  {item.dataAtividade}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="grid grid-cols-3 gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => onDuplicarAPR(item)}
-                  className="py-2.5 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Duplicar APR</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onAbrirAPR(item)}
-                  className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                  onClick={() => onAbrirAPR(reg)}
+                  className="py-2.5 px-2 rounded-xl font-bold text-xs text-white flex items-center justify-center gap-1.5"
+                  style={{ backgroundColor: 'var(--brand-primary)' }}
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   <span>Abrir</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onDuplicarAPR(reg)}
+                  className="py-2.5 px-2 rounded-xl font-bold text-xs border flex items-center justify-center gap-1.5"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-color)',
+                  }}
+                >
+                  <CopyPlus className="w-3.5 h-3.5" />
+                  <span>Reaproveitar</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => excluirRegistro(reg.id)}
+                  className="py-2.5 px-2 rounded-xl font-bold text-xs border text-rose-600 flex items-center justify-center gap-1.5"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-color)',
+                  }}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Excluir</span>
                 </button>
               </div>
             </div>

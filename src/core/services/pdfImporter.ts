@@ -90,12 +90,12 @@ function normalizeDateToISO(rawDate: string): string {
   if (brMatch) {
     const day = brMatch[1].padStart(2, '0');
     const month = brMatch[2].padStart(2, '0');
-    const year = brMatch[3].length === 2 ? `20${brMatch[3]}` : brMatch[3];
-    return `${year}-${month}-${day}`;
+    const year = brMatch[3].length === 2 ? '20' + brMatch[3] : brMatch[3];
+    return year + '-' + month + '-' + day;
   }
   const isoMatch = clean.match(/(\d{4})-(\d{2})-(\d{2})/);
   if (isoMatch) {
-    return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    return isoMatch[1] + '-' + isoMatch[2] + '-' + isoMatch[3];
   }
   const fallback = new Date();
   fallback.setDate(fallback.getDate() + 15);
@@ -136,7 +136,7 @@ function parseControlsAndResponsavel(rawControls: string): {
       const m = line.match(regex);
       if (m) {
         const val = m[1].trim();
-        controles[key] = controles[key] ? `${controles[key]}; ${val}` : val;
+        controles[key] = controles[key] ? controles[key] + '; ' + val : val;
         matched = true;
         break;
       }
@@ -150,28 +150,43 @@ function parseControlsAndResponsavel(rawControls: string): {
   if (outros.length > 0) {
     const joined = outros.join(' ');
     controles.administrativo = controles.administrativo
-      ? `${controles.administrativo}; ${joined}`
+      ? controles.administrativo + '; ' + joined
       : joined;
-  }
-
-  if (
-    !controles.eliminacao &&
-    !controles.substituicao &&
-    !controles.engenharia &&
-    !controles.administrativo &&
-    !controles.epi
-  ) {
-    controles.administrativo = '';
   }
 
   return { controles, responsavel };
 }
 
-function cleanStepTitle(rawTitle: string): string {
-  return rawTitle
+function mergeControles(
+  base: ControlesHierarquia,
+  extra: ControlesHierarquia
+): ControlesHierarquia {
+  const merged: ControlesHierarquia = { ...base };
+  (Object.keys(extra) as Array<keyof ControlesHierarquia>).forEach((k) => {
+    const val = extra[k]?.trim();
+    if (!val) return;
+    merged[k] = merged[k]?.trim() ? merged[k]!.trim() + ' ' + val : val;
+  });
+  return merged;
+}
+
+function extractStepAndResp(rawTitle: string): {
+  titulo: string;
+  respInline: string;
+} {
+  let texto = rawTitle
     .replace(/^\(continua[çc][ãa]o\)\s*/i, '')
     .replace(/^\d+\s*[ªº°]?\s*(?:etapa)?\s*[-–:.]\s*/i, '')
     .trim();
+
+  let respInline = '';
+  const respMatch = texto.match(/(?:respons[áa]vel|resp\.?)\s*:\s*([^(\n]+).*$/i);
+  if (respMatch) {
+    respInline = respMatch[1].trim();
+    texto = texto.replace(respMatch[0], '').trim();
+  }
+
+  return { titulo: texto, respInline };
 }
 
 export async function importarAPRDePDF(
@@ -246,13 +261,35 @@ export async function importarAPRDePDF(
       if (!rawStep && !rawPerigos && !rawControles) continue;
 
       const { controles, responsavel } = parseControlsAndResponsavel(rawControles);
+      const isContinuacao = /^\(?\s*continua[çc][ãa]o\s*\)?$/i.test(
+        rawStep.trim()
+      );
+
+      if ((isContinuacao || !rawStep.trim()) && etapasExtraidas.length > 0) {
+        const anterior = etapasExtraidas[etapasExtraidas.length - 1];
+        if (rawPerigos.trim()) {
+          anterior.perigos = anterior.perigos
+            ? anterior.perigos + ' ' + rawPerigos.trim()
+            : rawPerigos.trim();
+        }
+        anterior.controles = mergeControles(anterior.controles, controles);
+        if (responsavel && anterior.responsavel === 'DEFINIR NOME') {
+          anterior.responsavel = responsavel;
+        }
+        continue;
+      }
+
+      const { titulo, respInline } = extractStepAndResp(rawStep);
+      const controlesFinal =
+        Object.keys(controles).length > 0 ? controles : { administrativo: '' };
 
       etapasExtraidas.push({
         numero: etapasExtraidas.length + 1,
-        etapaServico: cleanStepTitle(rawStep) || rawStep,
-        perigos: rawPerigos,
-        controles,
-        responsavel: responsavel || encarregado || 'DEFINIR NOME',
+        etapaServico: titulo || rawStep,
+        perigos: rawPerigos.trim(),
+        controles: controlesFinal,
+        responsavel:
+          responsavel || respInline || encarregado || 'DEFINIR NOME',
       });
     }
   });
@@ -260,7 +297,7 @@ export async function importarAPRDePDF(
   let avisoLeitura: string | undefined;
   if (totalCamposComTexto === 0) {
     avisoLeitura =
-      'O PDF anexado não possui campos editáveis preenchidos (pode estar em branco ou digitalizado como imagem). Os campos foram preparados para preenchimento.';
+      'O PDF anexado não possui campos editáveis preenchidos. Os campos foram preparados para preenchimento.';
   }
 
   const formData: APRFormData = {

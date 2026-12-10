@@ -1,20 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  CalendarClock,
+  CheckCircle2,
   ClipboardCheck,
   Eye,
   FileText,
+  History,
   Layers,
   Loader2,
   MessageSquarePlus,
+  Minimize2,
   Plus,
+  RotateCcw,
   Shield,
   Sparkles,
   Trash2,
   UserCheck,
+  Wand2,
 } from 'lucide-react';
 import { APRFormData } from '../../core/rules/schemaZod';
+import {
+  aplicarMelhoriasAutomaticas,
+  auditarAPRCompleta,
+  enxugarTextosParaImpressao,
+} from '../../core/rules/altoRiscoCatalog';
 
 interface FormProps {
   templateInicial: Partial<APRFormData> | null;
@@ -54,6 +63,8 @@ export const FormularioAPR: React.FC<FormProps> = ({
       id: templateInicial?.id,
       formulario: templateInicial?.formulario || 'DC-85',
       fichaIdentificadaId: templateInicial?.fichaIdentificadaId,
+      tipoTelhado: templateInicial?.tipoTelhado || 'nao_aplicavel',
+      acessoCaixaAgua: templateInicial?.acessoCaixaAgua || 'nao_aplicavel',
       nomeProjeto: templateInicial?.nomeProjeto || '',
       predio: templateInicial?.predio || '',
       servico: templateInicial?.servico || '',
@@ -68,6 +79,10 @@ export const FormularioAPR: React.FC<FormProps> = ({
       equipeQtd: templateInicial?.equipeQtd || 2,
       origemArquivoCF: templateInicial?.origemArquivoCF,
       observacoesTM: templateInicial?.observacoesTM || '',
+      modeloAprovado: templateInicial?.modeloAprovado || false,
+      originaisCF: templateInicial?.originaisCF
+        ? { ...templateInicial.originaisCF }
+        : {},
       etapas: templateInicial?.etapas?.map((e, index) => ({
         ...e,
         numero: index + 1,
@@ -95,20 +110,115 @@ export const FormularioAPR: React.FC<FormProps> = ({
   };
 
   const [formData, setFormData] = useState<APRFormData>(criarEstadoPadrao);
+  const [mostrarOriginalDe, setMostrarOriginalDe] = useState<
+    Record<string, boolean>
+  >({});
 
   useEffect(() => {
     setFormData(criarEstadoPadrao());
+    setMostrarOriginalDe({});
   }, [templateInicial]);
 
-  const calcularDiasAntecedencia = () => {
-    const hoje = new Date();
-    hoje.setHours(0, 0, 0, 0);
-    const dataServ = new Date(`${formData.dataAtividade}T12:00:00`);
-    const diffTempo = dataServ.getTime() - hoje.getTime();
-    return Math.ceil(diffTempo / (1000 * 60 * 60 * 24));
+  const auditoriaAoVivo = useMemo(
+    () => auditarAPRCompleta(formData),
+    [formData]
+  );
+
+  const handleAplicarTodasMelhorias = () => {
+    const corrigida = aplicarMelhoriasAutomaticas(formData, auditoriaAoVivo);
+    setFormData(corrigida);
   };
 
-  const diasAntecedencia = calcularDiasAntecedencia();
+  const handleEnxugarImpressao = () => {
+    const enxuta = enxugarTextosParaImpressao(formData);
+    setFormData(enxuta);
+  };
+
+  const desfazerCampo = (chave: string, etapaIdx: number, campo: string) => {
+    const original = formData.originaisCF?.[chave];
+    if (original === undefined) return;
+
+    const novasEtapas = [...formData.etapas];
+    const novosOriginais = { ...(formData.originaisCF || {}) };
+    delete novosOriginais[chave];
+
+    if (campo === 'etapaServico') {
+      novasEtapas[etapaIdx].etapaServico = original;
+    } else if (campo === 'perigos') {
+      novasEtapas[etapaIdx].perigos = original;
+    } else {
+      const nivel = campo as NivelHierarquia;
+      const ctrl = { ...novasEtapas[etapaIdx].controles };
+      if (!original.trim()) {
+        delete ctrl[nivel];
+      } else {
+        ctrl[nivel] = original;
+      }
+      novasEtapas[etapaIdx].controles = ctrl;
+    }
+
+    setFormData({
+      ...formData,
+      etapas: novasEtapas,
+      originaisCF: novosOriginais,
+    });
+  };
+
+  const renderBarraComparacao = (
+    chave: string,
+    valorAtual: string,
+    etapaIdx: number,
+    campo: string
+  ) => {
+    const original = formData.originaisCF?.[chave];
+    if (original === undefined || original === valorAtual) return null;
+    const aberto = Boolean(mostrarOriginalDe[chave]);
+
+    return (
+      <div className="mt-1.5 space-y-1">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-600/15 text-emerald-600">
+            Sugestão aplicada
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setMostrarOriginalDe((prev) => ({
+                ...prev,
+                [chave]: !prev[chave],
+              }))
+            }
+            className="text-[11px] font-semibold underline flex items-center gap-1 opacity-85"
+            style={{ color: 'var(--brand-primary)' }}
+          >
+            <History className="w-3 h-3" />
+            <span>{aberto ? 'Ocultar original da CF' : 'Ver original da CF'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => desfazerCampo(chave, etapaIdx, campo)}
+            className="text-[11px] font-semibold text-rose-600 underline flex items-center gap-1"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Desfazer ajuste</span>
+          </button>
+        </div>
+
+        {aberto && (
+          <div
+            className="p-2.5 rounded-xl border text-xs opacity-90"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <strong>Original da CF:</strong>{' '}
+            {original.trim() || '(Campo estava vazio)'}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const atualizarControle = (
     etapaIdx: number,
@@ -165,45 +275,189 @@ export const FormularioAPR: React.FC<FormProps> = ({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 text-slate-200">
-      <div className="bg-slate-900 border border-sky-500/30 rounded-2xl p-4 space-y-1.5">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-sky-400" />
-          <h2 className="text-sm font-bold text-white">
-            Revisão Manual · Última Conferência do TM
-          </h2>
+    <form onSubmit={handleSubmit} className="space-y-4">
+      {/* Monitoramento Contínuo em Tempo Real */}
+      <div
+        className={
+          'rounded-3xl p-4 border-2 space-y-2.5 shadow-sm ' +
+          (auditoriaAoVivo.pendencias.length === 0
+            ? 'border-emerald-500'
+            : 'border-amber-500')
+        }
+        style={{ backgroundColor: 'var(--bg-card)' }}
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            {auditoriaAoVivo.pendencias.length === 0 ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            ) : (
+              <Sparkles className="w-5 h-5 text-amber-500 shrink-0" />
+            )}
+            <h2 className="text-xs font-bold uppercase tracking-wider">
+              {auditoriaAoVivo.pendencias.length === 0
+                ? '100% Conforme · DC-82 / DC-85'
+                : auditoriaAoVivo.pendencias.length +
+                  ' Ponto(s) Monitorado(s) ao Vivo'}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {auditoriaAoVivo.pendencias.length > 0 && (
+              <button
+                type="button"
+                onClick={handleAplicarTodasMelhorias}
+                className="px-2.5 py-1.5 rounded-xl text-white text-[11px] font-bold flex items-center gap-1"
+                style={{ backgroundColor: 'var(--brand-primary)' }}
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>Aplicar Melhorias</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleEnxugarImpressao}
+              className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Enxugar Textos</span>
+            </button>
+          </div>
         </div>
-        <p className="text-xs text-slate-400 leading-relaxed">
-          {alteracoesAplicadas
-            ? 'As melhorias recomendadas foram transferidas para esta APR. Confira cada etapa, adicione suas observações se desejar e visualize a versão impressa.'
-            : 'Revise os campos abaixo, faça os ajustes finais e toque em Visualizar Versão Impressa para conferir o documento antes de baixar ou compartilhar.'}
-        </p>
+
+        {auditoriaAoVivo.pendencias.length === 0 ? (
+          <p className="texto-leitura text-emerald-600 font-medium">
+            {alteracoesAplicadas
+              ? 'Todas as melhorias foram aplicadas. Confira as camadas abaixo e toque em Visualizar Versão Impressa.'
+              : 'Todos os critérios obrigatórios estão atendidos. Você já pode visualizar a versão impressa.'}
+          </p>
+        ) : (
+          <ul className="space-y-1 texto-leitura">
+            {auditoriaAoVivo.pendencias.map((p) => (
+              <li key={p.id} className="flex items-start gap-2">
+                <span className="text-amber-500 font-bold">•</span>
+                <span>{p.mensagem}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
-      {diasAntecedencia < 15 && (
-        <div className="p-3.5 rounded-2xl bg-sky-950/50 border border-sky-500/30 text-sky-200 text-xs leading-relaxed flex items-start gap-3">
-          <CalendarClock className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
-          <div>
-            <strong className="font-semibold text-white">
-              Lembrete de planejamento ({diasAntecedencia} dias para o serviço):
-            </strong>{' '}
-            O ideal é enviar com 15 dias de antecedência, mas você pode
-            visualizar e gerar o PDF normalmente.
+      {/* Peculiaridades do Prédio (Seletores Rápidos quando aplicável) */}
+      {(auditoriaAoVivo.detectouTelhado || auditoriaAoVivo.detectouCaixaAgua) && (
+        <div
+          className="rounded-3xl border p-4 space-y-3 shadow-sm"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          <h3
+            className="font-bold text-xs uppercase tracking-wider"
+            style={{ color: 'var(--brand-primary)' }}
+          >
+            Características Específicas deste Prédio
+          </h3>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {auditoriaAoVivo.detectouCaixaAgua && (
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Como é o acesso à Caixa d&apos;Água?
+                </label>
+                <select
+                  value={formData.acessoCaixaAgua || 'nao_aplicavel'}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      acessoCaixaAgua: e.target
+                        .value as APRFormData['acessoCaixaAgua'],
+                    })
+                  }
+                  className="w-full rounded-xl p-2.5 text-xs font-semibold border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <option value="nao_aplicavel">Selecione o acesso...</option>
+                  <option value="telhado">Pelo Telhado</option>
+                  <option value="alcapao_forro">
+                    Por Alçapão / Entre Forro PVC
+                  </option>
+                  <option value="externo_escada_andaime">
+                    Acesso Externo (Escada ou Andaime)
+                  </option>
+                </select>
+              </div>
+            )}
+
+            {(auditoriaAoVivo.detectouTelhado ||
+              formData.acessoCaixaAgua === 'telhado') && (
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Qual é o tipo de telhado do Salão?
+                </label>
+                <select
+                  value={formData.tipoTelhado || 'nao_aplicavel'}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      tipoTelhado: e.target.value as APRFormData['tipoTelhado'],
+                    })
+                  }
+                  className="w-full rounded-xl p-2.5 text-xs font-semibold border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <option value="nao_aplicavel">Selecione o telhado...</option>
+                  <option value="ceramica">Telha Cerâmica (Barro)</option>
+                  <option value="metalica">Telha Metálica (Zinco/Aluzinc)</option>
+                  <option value="fibrocimento">
+                    Telha de Fibrocimento / Frágil
+                  </option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5">
-        <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
-          <FileText className="w-4 h-4 text-sky-400" />
-          <h3 className="font-semibold text-xs text-sky-400 uppercase tracking-wider">
+      {/* 1. Identificação do Serviço */}
+      <div
+        className="rounded-3xl border p-4 space-y-3.5 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <div
+          className="flex items-center gap-2 border-b pb-2.5"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <FileText
+            className="w-4 h-4"
+            style={{ color: 'var(--brand-primary)' }}
+          />
+          <h3
+            className="font-bold text-xs uppercase tracking-wider"
+            style={{ color: 'var(--brand-primary)' }}
+          >
             1. Identificação do Serviço
           </h3>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">
+            <label className="block text-xs font-semibold mb-1">
               Formulário
             </label>
             <select
@@ -214,7 +468,12 @@ export const FormularioAPR: React.FC<FormProps> = ({
                   formulario: e.target.value as APRFormData['formulario'],
                 })
               }
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
+              className="w-full rounded-xl p-2.5 text-sm border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
             >
               <option value="DC-85">DC-85 (Salão do Reino)</option>
               <option value="DC-83">DC-83 (Projeto / LDC)</option>
@@ -223,7 +482,7 @@ export const FormularioAPR: React.FC<FormProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">
+            <label className="block text-xs font-semibold mb-1">
               Data Prevista
             </label>
             <input
@@ -232,80 +491,80 @@ export const FormularioAPR: React.FC<FormProps> = ({
               onChange={(e) =>
                 setFormData({ ...formData, dataAtividade: e.target.value })
               }
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
+              className="w-full rounded-xl p-2.5 text-sm border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
               required
             />
           </div>
         </div>
 
-        {formData.formulario === 'DC-83' && (
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">
-              Nome do Projeto (DC-83)
-            </label>
-            <input
-              type="text"
-              placeholder="Ex: Reforma da Cobertura - Salão do Reino"
-              value={formData.nomeProjeto || ''}
-              onChange={(e) =>
-                setFormData({ ...formData, nomeProjeto: e.target.value })
-              }
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
-            />
-          </div>
-        )}
-
         <div>
-          <label className="block text-xs text-slate-400 mb-1">
+          <label className="block text-xs font-semibold mb-1">
             Prédio / Local do Serviço
           </label>
           <input
             type="text"
-            placeholder="Ex: Salão do Reino Central"
             value={formData.predio}
             onChange={(e) =>
               setFormData({ ...formData, predio: e.target.value })
             }
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
+            className="w-full rounded-xl p-2.5 text-sm border outline-none"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-primary)',
+            }}
             required
           />
         </div>
 
         <div>
-          <label className="block text-xs text-slate-400 mb-1">
+          <label className="block text-xs font-semibold mb-1">
             Descrição do Serviço
           </label>
           <input
             type="text"
-            placeholder="Ex: Limpeza e higienização da caixa d'água"
             value={formData.servico}
             onChange={(e) =>
               setFormData({ ...formData, servico: e.target.value })
             }
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
+            className="w-full rounded-xl p-2.5 text-sm border outline-none"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-primary)',
+            }}
             required
           />
         </div>
 
         <div className="grid grid-cols-3 gap-3">
           <div className="col-span-2">
-            <label className="block text-xs text-slate-400 mb-1">
+            <label className="block text-xs font-semibold mb-1">
               Preparado por (Encarregado)
             </label>
             <input
               type="text"
-              placeholder="Nome do responsável"
               value={formData.encarregado}
               onChange={(e) =>
                 setFormData({ ...formData, encarregado: e.target.value })
               }
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
+              className="w-full rounded-xl p-2.5 text-sm border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
               required
             />
           </div>
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Equipe</label>
+            <label className="block text-xs font-semibold mb-1">Equipe</label>
             <input
               type="number"
               min="1"
@@ -317,29 +576,39 @@ export const FormularioAPR: React.FC<FormProps> = ({
                   equipeQtd: parseInt(e.target.value, 10) || 1,
                 })
               }
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
+              className="w-full rounded-xl p-2.5 text-sm border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
             />
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">
+            <label className="block text-xs font-semibold mb-1">
               Revisado por (TM)
             </label>
             <input
               type="text"
-              placeholder="Seu nome como revisor (TM)"
+              placeholder="Digite seu nome como revisor (TM)"
               value={formData.revisadoPor || ''}
               onChange={(e) =>
                 setFormData({ ...formData, revisadoPor: e.target.value })
               }
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
+              className="w-full rounded-xl p-2.5 text-sm border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
             />
           </div>
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">
+            <label className="block text-xs font-semibold mb-1">
               Telefones de Emergência
             </label>
             <input
@@ -351,17 +620,38 @@ export const FormularioAPR: React.FC<FormProps> = ({
                   telefonesEmergencia: e.target.value,
                 })
               }
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-sm text-white focus:border-sky-500 outline-none"
+              className="w-full rounded-xl p-2.5 text-sm border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
             />
           </div>
         </div>
       </div>
 
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
-        <div className="flex justify-between items-center border-b border-slate-800 pb-2.5">
+      {/* 2. Etapas e Camadas de Controle */}
+      <div
+        className="rounded-3xl border p-4 space-y-4 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <div
+          className="flex justify-between items-center border-b pb-2.5"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
           <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-sky-400" />
-            <h3 className="font-semibold text-xs text-sky-400 uppercase tracking-wider">
+            <Layers
+              className="w-4 h-4"
+              style={{ color: 'var(--brand-primary)' }}
+            />
+            <h3
+              className="font-bold text-xs uppercase tracking-wider"
+              style={{ color: 'var(--brand-primary)' }}
+            >
               2. Etapas e Controles ({formData.etapas.length})
             </h3>
           </div>
@@ -369,7 +659,8 @@ export const FormularioAPR: React.FC<FormProps> = ({
             <button
               type="button"
               onClick={adicionarEtapa}
-              className="text-xs bg-sky-950 hover:bg-sky-900 border border-sky-800/60 text-sky-300 px-3 py-1.5 rounded-xl font-medium transition-colors flex items-center gap-1"
+              className="text-xs px-3 py-1.5 rounded-xl font-bold text-white flex items-center gap-1"
+              style={{ backgroundColor: 'var(--brand-primary)' }}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Etapa</span>
@@ -389,17 +680,24 @@ export const FormularioAPR: React.FC<FormProps> = ({
           return (
             <div
               key={etapa.numero}
-              className="bg-slate-950 p-3.5 rounded-2xl border border-slate-800 space-y-3"
+              className="p-3.5 rounded-2xl border space-y-3"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+              }}
             >
               <div className="flex justify-between items-center">
-                <span className="text-xs font-bold text-sky-400 uppercase tracking-wider">
+                <span
+                  className="text-xs font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--brand-primary)' }}
+                >
                   Etapa {etapa.numero}
                 </span>
                 {formData.etapas.length > 1 && (
                   <button
                     type="button"
                     onClick={() => removerEtapa(idx)}
-                    className="text-slate-500 hover:text-rose-400 p-1 transition-colors"
+                    className="text-rose-600 p-1"
                     aria-label="Remover etapa"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -408,9 +706,21 @@ export const FormularioAPR: React.FC<FormProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-400 mb-1">
-                  Etapa do serviço (o que será feito)
-                </label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-[11px] font-bold">
+                    Etapa do serviço (o que será feito)
+                  </label>
+                  <span
+                    className={
+                      'text-[10px] font-semibold ' +
+                      (etapa.etapaServico.length > 125
+                        ? 'text-amber-600'
+                        : 'opacity-65')
+                    }
+                  >
+                    {etapa.etapaServico.length}/125 car.
+                  </span>
+                </div>
                 <textarea
                   rows={2}
                   value={etapa.etapaServico}
@@ -419,16 +729,39 @@ export const FormularioAPR: React.FC<FormProps> = ({
                     novas[idx].etapaServico = e.target.value;
                     setFormData({ ...formData, etapas: novas });
                   }}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:border-sky-500 outline-none resize-none leading-relaxed"
+                  className="w-full rounded-xl p-2.5 texto-leitura border outline-none resize-none leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
                   required
                 />
+                {renderBarraComparacao(
+                  'etapa_' + idx + '_etapaServico',
+                  etapa.etapaServico,
+                  idx,
+                  'etapaServico'
+                )}
               </div>
 
               <div>
-                <label className="flex items-center gap-1.5 text-[11px] font-medium text-rose-400 mb-1">
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  <span>Perigos identificados (o que evitar)</span>
-                </label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-rose-600">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>Perigos identificados (o que evitar)</span>
+                  </label>
+                  <span
+                    className={
+                      'text-[10px] font-semibold ' +
+                      (etapa.perigos.length > 140
+                        ? 'text-amber-600'
+                        : 'opacity-65')
+                    }
+                  >
+                    {etapa.perigos.length}/140 car.
+                  </span>
+                </div>
                 <textarea
                   rows={2}
                   value={etapa.perigos}
@@ -437,46 +770,74 @@ export const FormularioAPR: React.FC<FormProps> = ({
                     novas[idx].perigos = e.target.value;
                     setFormData({ ...formData, etapas: novas });
                   }}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:border-sky-500 outline-none resize-none leading-relaxed"
+                  className="w-full rounded-xl p-2.5 texto-leitura border outline-none resize-none leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
                   required
                 />
+                {renderBarraComparacao(
+                  'etapa_' + idx + '_perigos',
+                  etapa.perigos,
+                  idx,
+                  'perigos'
+                )}
               </div>
 
-              <div className="space-y-2 pt-1 border-t border-slate-900">
-                <label className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+              <div
+                className="space-y-2 pt-1.5 border-t"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                <label className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-600">
                   <Shield className="w-3.5 h-3.5" />
                   <span>Medidas de controle aplicáveis</span>
                 </label>
 
-                {niveisAtivos.map((nivel) => (
-                  <div key={nivel} className="space-y-1">
-                    <div className="flex justify-between items-center">
-                      <span className="text-[11px] font-semibold text-slate-300">
-                        {LABELS_HIERARQUIA[nivel]}
-                      </span>
-                      {niveisAtivos.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            atualizarControle(idx, nivel, undefined)
-                          }
-                          className="text-[10px] text-slate-500 hover:text-rose-400"
-                        >
-                          Remover
-                        </button>
+                {niveisAtivos.map((nivel) => {
+                  const valNivel = etapa.controles[nivel] || '';
+                  return (
+                    <div key={nivel} className="space-y-1">
+                      <div className="flex justify-between items-center">
+                        <span className="text-[11px] font-bold">
+                          {LABELS_HIERARQUIA[nivel]}
+                        </span>
+                        {niveisAtivos.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              atualizarControle(idx, nivel, undefined)
+                            }
+                            className="text-[10px] text-rose-600 font-semibold"
+                          >
+                            Remover
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={valNivel}
+                        onChange={(e) =>
+                          atualizarControle(idx, nivel, e.target.value)
+                        }
+                        className="w-full rounded-xl p-2 texto-leitura border outline-none resize-none leading-relaxed"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-color)',
+                          color: 'var(--text-primary)',
+                        }}
+                        required
+                      />
+                      {renderBarraComparacao(
+                        'etapa_' + idx + '_' + nivel,
+                        valNivel,
+                        idx,
+                        nivel
                       )}
                     </div>
-                    <input
-                      type="text"
-                      value={etapa.controles[nivel] || ''}
-                      onChange={(e) =>
-                        atualizarControle(idx, nivel, e.target.value)
-                      }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-xl p-2 text-xs text-white focus:border-sky-500 outline-none"
-                      required
-                    />
-                  </div>
-                ))}
+                  );
+                })}
 
                 {niveisDisponiveis.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
@@ -485,7 +846,11 @@ export const FormularioAPR: React.FC<FormProps> = ({
                         key={nivel}
                         type="button"
                         onClick={() => atualizarControle(idx, nivel, '')}
-                        className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors flex items-center gap-1"
+                        className="text-[11px] px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-color)',
+                        }}
                       >
                         <Plus className="w-3 h-3" />
                         <span>{LABELS_HIERARQUIA[nivel]}</span>
@@ -496,8 +861,11 @@ export const FormularioAPR: React.FC<FormProps> = ({
               </div>
 
               <div className="pt-1">
-                <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 mb-1">
-                  <UserCheck className="w-3.5 h-3.5 text-sky-400" />
+                <label className="flex items-center gap-1.5 text-[11px] font-bold mb-1">
+                  <UserCheck
+                    className="w-3.5 h-3.5"
+                    style={{ color: 'var(--brand-primary)' }}
+                  />
                   <span>Responsável por esta etapa</span>
                 </label>
                 <input
@@ -508,7 +876,12 @@ export const FormularioAPR: React.FC<FormProps> = ({
                     novas[idx].responsavel = e.target.value;
                     setFormData({ ...formData, etapas: novas });
                   }}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:border-sky-500 outline-none"
+                  className="w-full rounded-xl p-2.5 text-xs font-semibold border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
                   required
                 />
               </div>
@@ -517,11 +890,23 @@ export const FormularioAPR: React.FC<FormProps> = ({
         })}
       </div>
 
-      {/* 3. Observações Finais do TM */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+      {/* 3. Observações do TM */}
+      <div
+        className="rounded-3xl border p-4 space-y-2.5 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
         <div className="flex items-center gap-2">
-          <MessageSquarePlus className="w-4 h-4 text-sky-400" />
-          <h3 className="font-semibold text-xs text-sky-400 uppercase tracking-wider">
+          <MessageSquarePlus
+            className="w-4 h-4"
+            style={{ color: 'var(--brand-primary)' }}
+          />
+          <h3
+            className="font-bold text-xs uppercase tracking-wider"
+            style={{ color: 'var(--brand-primary)' }}
+          >
             3. Observações Finais do TM (Opcional)
           </h3>
         </div>
@@ -532,7 +917,12 @@ export const FormularioAPR: React.FC<FormProps> = ({
           onChange={(e) =>
             setFormData({ ...formData, observacoesTM: e.target.value })
           }
-          className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:border-sky-500 outline-none resize-none leading-relaxed"
+          className="w-full rounded-xl p-2.5 texto-leitura border outline-none resize-none leading-relaxed"
+          style={{
+            backgroundColor: 'var(--bg-subtle)',
+            borderColor: 'var(--border-color)',
+            color: 'var(--text-primary)',
+          }}
         />
       </div>
 
@@ -540,7 +930,8 @@ export const FormularioAPR: React.FC<FormProps> = ({
         <button
           type="submit"
           disabled={gerandoVisualizacao}
-          className="w-full py-4 px-4 rounded-2xl font-bold text-sm bg-sky-600 hover:bg-sky-500 text-white transition-all shadow-lg shadow-sky-950/50 flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-60"
+          className="w-full py-4 px-4 rounded-2xl font-bold text-sm text-white transition-all shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-60"
+          style={{ backgroundColor: 'var(--brand-primary)' }}
         >
           {gerandoVisualizacao ? (
             <>
@@ -558,10 +949,14 @@ export const FormularioAPR: React.FC<FormProps> = ({
         <button
           type="button"
           onClick={() => onAnalisar(formData)}
-          className="w-full py-3 px-4 rounded-xl font-semibold text-xs bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 flex items-center justify-center gap-2 transition-all"
+          className="w-full py-3 px-4 rounded-xl font-bold text-xs border flex items-center justify-center gap-2"
+          style={{
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-color)',
+          }}
         >
           <ClipboardCheck className="w-3.5 h-3.5" />
-          <span>Reavaliar no Retorno da APR</span>
+          <span>Atualizar Retorno da APR</span>
         </button>
       </div>
     </form>

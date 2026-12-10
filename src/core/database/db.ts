@@ -7,17 +7,18 @@ export interface APRRegistro extends APRFormData {
   dataAtualizacao: string;
   statusLiberacao: 'LIBERADO' | 'LIBERADO_RESSALVAS' | 'NAO_LIBERAR';
   pendencias: string[];
+  modeloAprovado?: boolean;
 }
 
-export class APRDatabase extends Dexie {
+class CopilotoTMDatabase extends Dexie {
   aprs!: Table<APRRegistro, string>;
 
   constructor() {
     super('CopilotoTM_DB');
     this.version(1).stores({
-      aprs: 'id, predio, servico, formulario, dataAtividade, statusLiberacao, dataAtualizacao',
+      aprs: 'id, formulario, predio, servico, dataAtividade, dataAtualizacao, statusLiberacao',
     });
   }
 }
 
-export const db = new APRDatabase();
+export const db = new CopilotoTMDatabase();

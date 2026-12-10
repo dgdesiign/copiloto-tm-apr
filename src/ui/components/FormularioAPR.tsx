@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  ClipboardCheck,
+  FileSearch,
   FileText,
   Layers,
   Plus,
@@ -14,6 +16,9 @@ import { APRFormData } from '../../core/rules/schemaZod';
 
 interface FormProps {
   templateInicial: Partial<APRFormData> | null;
+  pendenciasIniciaisCF?: string[];
+  avisoImportacaoCF?: string;
+  onVerResultadoCF?: () => void;
   onAnalisar: (data: APRFormData) => void;
 }
 
@@ -34,6 +39,9 @@ const LABELS_HIERARQUIA: Record<NivelHierarquia, string> = {
 
 export const FormularioAPR: React.FC<FormProps> = ({
   templateInicial,
+  pendenciasIniciaisCF = [],
+  avisoImportacaoCF,
+  onVerResultadoCF,
   onAnalisar,
 }) => {
   const criarEstadoPadrao = (): APRFormData => {
@@ -55,6 +63,7 @@ export const FormularioAPR: React.FC<FormProps> = ({
       encarregado: templateInicial?.encarregado || '',
       revisadoPor: templateInicial?.revisadoPor || '',
       equipeQtd: templateInicial?.equipeQtd || 2,
+      origemArquivoCF: templateInicial?.origemArquivoCF,
       etapas: templateInicial?.etapas?.map((e, index) => ({
         ...e,
         numero: index + 1,
@@ -132,7 +141,7 @@ export const FormularioAPR: React.FC<FormProps> = ({
             administrativo: '',
             epi: '',
           },
-          responsavel: 'DEFINIR NOME',
+          responsavel: formData.encarregado || 'DEFINIR NOME',
         },
       ],
     });
@@ -153,7 +162,56 @@ export const FormularioAPR: React.FC<FormProps> = ({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 text-slate-200">
-      {/* Aviso informativo de prazo (< 15 dias) - Não bloqueante */}
+      {formData.origemArquivoCF && (
+        <div className="bg-emerald-950/35 border border-emerald-500/40 rounded-2xl p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <FileSearch className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  APR da Comissão Importada
+                </h3>
+                <p className="text-[11px] text-emerald-300/90 mt-0.5 break-all">
+                  Arquivo: {formData.origemArquivoCF}
+                </p>
+              </div>
+            </div>
+            {onVerResultadoCF && (
+              <button
+                type="button"
+                onClick={onVerResultadoCF}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                <span>Ver Feedback</span>
+              </button>
+            )}
+          </div>
+
+          {avisoImportacaoCF && (
+            <p className="text-xs text-amber-200 bg-amber-950/50 border border-amber-500/30 rounded-xl p-2.5 leading-relaxed">
+              {avisoImportacaoCF}
+            </p>
+          )}
+
+          {pendenciasIniciaisCF.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-amber-300">
+                Pontos de melhoria já detectados ({pendenciasIniciaisCF.length}):
+              </p>
+              <ul className="space-y-1 text-xs text-slate-200">
+                {pendenciasIniciaisCF.slice(0, 4).map((p, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="text-amber-400 font-bold">•</span>
+                    <span>{p}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
       {diasAntecedencia < 15 && (
         <div className="p-3.5 rounded-2xl bg-sky-950/50 border border-sky-500/30 text-sky-200 text-xs leading-relaxed flex items-start gap-3">
           <CalendarClock className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
@@ -167,7 +225,6 @@ export const FormularioAPR: React.FC<FormProps> = ({
         </div>
       )}
 
-      {/* Seção 1: Dados Gerais */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5">
         <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
           <FileText className="w-4 h-4 text-sky-400" />
@@ -252,6 +309,7 @@ export const FormularioAPR: React.FC<FormProps> = ({
           </label>
           <input
             type="text"
+            placeholder="Ex: Limpeza e manutenção das calhas e telhado"
             value={formData.servico}
             onChange={(e) =>
               setFormData({ ...formData, servico: e.target.value })
@@ -303,7 +361,7 @@ export const FormularioAPR: React.FC<FormProps> = ({
             </label>
             <input
               type="text"
-              placeholder="Nome do revisor (opcional)"
+              placeholder="Seu nome como revisor (TM)"
               value={formData.revisadoPor || ''}
               onChange={(e) =>
                 setFormData({ ...formData, revisadoPor: e.target.value })
@@ -331,7 +389,6 @@ export const FormularioAPR: React.FC<FormProps> = ({
         </div>
       </div>
 
-      {/* Seção 2: Etapas, Perigos e Hierarquia de Controles */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
         <div className="flex justify-between items-center border-b border-slate-800 pb-2.5">
           <div className="flex items-center gap-2">
@@ -497,7 +554,7 @@ export const FormularioAPR: React.FC<FormProps> = ({
         className="w-full py-4 px-4 rounded-2xl font-semibold text-sm bg-sky-600 hover:bg-sky-500 text-white transition-all shadow-lg shadow-sky-950/50 flex items-center justify-center gap-2 active:scale-[0.99]"
       >
         <CheckCircle2 className="w-4 h-4" />
-        <span>Concluir Revisão e Gerar Diagnóstico</span>
+        <span>Concluir Revisão e Gerar Feedback</span>
       </button>
     </form>
   );

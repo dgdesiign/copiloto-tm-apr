@@ -3,14 +3,16 @@ import {
   StandardFonts,
   rgb,
   PDFPage,
-  PDFFont,
   PDFName,
   PDFDict,
   PDFArray,
   PDFNumber,
+  PDFString,
+  PDFHexString,
+  PDFBool,
+  PDFRef,
 } from 'pdf-lib';
 import { APRFormData, EtapaAPR } from '../rules/schemaZod';
-import { extractSortedTextFields } from './pdfInspector';
 
 export interface PDFWorkerInput {
   pdfArrayBuffer?: ArrayBuffer;
@@ -19,18 +21,19 @@ export interface PDFWorkerInput {
   pendencias: string[];
 }
 
-interface FieldBox {
+interface WidgetEntry {
+  dict: PDFDict;
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-function sanitizeWinAnsi(text: string): string {
+function cleanPdfText(text: string): string {
   return (text || '')
     .replace(/→/g, '->')
     .replace(/•/g, '-')
-    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, ' ');
+    .trim();
 }
 
 function formatarControlesHierarquia(etapa: EtapaAPR): string {
@@ -66,8 +69,8 @@ function formatDateBR(isoDate: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
-function extractPageWidgetBoxes(pdfDoc: PDFDocument, page: PDFPage): FieldBox[] {
-  const boxes: FieldBox[] = [];
+function extractSortedWidgets(page: PDFPage): WidgetEntry[] {
+  const widgets: WidgetEntry[] = [];
   const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
 
   if (annots) {
@@ -90,7 +93,8 @@ function extractPageWidgetBoxes(pdfDoc: PDFDocument, page: PDFPage): FieldBox[] 
       const height = Math.abs(y1 - y0);
 
       if (width > 1 && height > 1) {
-        boxes.push({
+        widgets.push({
+          dict: annot,
           x: Math.min(x0, x1),
           y: Math.min(y0, y1),
           width,
@@ -100,14 +104,7 @@ function extractPageWidgetBoxes(pdfDoc: PDFDocument, page: PDFPage): FieldBox[] 
     }
   }
 
-  if (boxes.length === 0) {
-    const fallbackFields = extractSortedTextFields(pdfDoc);
-    for (const f of fallbackFields) {
-      boxes.push({ x: f.x, y: f.y, width: f.width, height: f.height });
-    }
-  }
-
-  return boxes.sort((a, b) => {
+  return widgets.sort((a, b) => {
     if (Math.abs(b.y - a.y) > 8) {
       return b.y - a.y;
     }
@@ -115,208 +112,74 @@ function extractPageWidgetBoxes(pdfDoc: PDFDocument, page: PDFPage): FieldBox[] 
   });
 }
 
-function wrapTextByWidth(
-  text: string,
-  font: PDFFont,
-  fontSize: number,
-  maxWidth: number
-): string[] {
-  const safe = sanitizeWinAnsi(text);
-  const paragraphs = safe.split(/\r?\n/);
-  const lines: string[] = [];
-
-  for (const para of paragraphs) {
-    const words = para.trim().split(/\s+/).filter(Boolean);
-    if (words.length === 0) continue;
-
-    let current = '';
-    for (const word of words) {
-      const candidate = current ? `${current} ${word}` : word;
-      if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
-        current = candidate;
-      } else {
-        if (current) lines.push(current);
-        current = word;
-      }
-    }
-    if (current) lines.push(current);
-  }
-
-  return lines;
-}
-
-function drawSingleLineInBox(
-  page: PDFPage,
-  box: FieldBox,
-  text: string,
-  font: PDFFont,
-  baseFontSize = 8.5
+function setEditableWidgetValue(
+  widget: WidgetEntry | undefined,
+  value: string,
+  fontSize: number
 ): void {
-  const safe = sanitizeWinAnsi(text).replace(/\s+/g, ' ').trim();
-  if (!safe) return;
+  if (!widget) return;
+  const safe = cleanPdfText(value);
 
-  const maxWidth = Math.max(10, box.width - 6);
-  let fontSize = baseFontSize;
-
-  while (fontSize > 6.0 && font.widthOfTextAtSize(safe, fontSize) > maxWidth) {
-    fontSize -= 0.4;
-  }
-
-  let output = safe;
-  if (font.widthOfTextAtSize(output, fontSize) > maxWidth) {
-    while (
-      output.length > 3 &&
-      font.widthOfTextAtSize(`${output}...`, fontSize) > maxWidth
-    ) {
-      output = output.slice(0, -1);
-    }
-    output = `${output}...`;
-  }
-
-  const textY = box.y + Math.max(3, (box.height - fontSize) / 2 + 1);
-  page.drawText(output, {
-    x: box.x + 3,
-    y: textY,
-    size: fontSize,
-    font,
-    color: rgb(0.08, 0.1, 0.14),
-  });
+  widget.dict.set(PDFName.of('V'), PDFHexString.fromText(safe));
+  widget.dict.set(PDFName.of('DA'), PDFString.of(`/Helv ${fontSize} Tf 0 g`));
+  widget.dict.delete(PDFName.of('AP'));
 }
 
-function drawMultiLineInBox(
-  page: PDFPage,
-  box: FieldBox,
-  text: string,
-  fontRegular: PDFFont,
-  fontBold: PDFFont
-): void {
-  const safe = sanitizeWinAnsi(text).trim();
-  if (!safe) return;
-
-  const maxWidth = Math.max(20, box.width - 6);
-  const maxHeight = Math.max(12, box.height - 4);
-  const candidateSizes = [6.4, 5.9, 5.4, 5.0];
-
-  let chosenSize = 5.0;
-  let chosenLines: string[] = [];
-
-  for (const size of candidateSizes) {
-    const lineHeight = size * 1.15;
-    const lines = wrapTextByWidth(safe, fontRegular, size, maxWidth);
-    if (lines.length * lineHeight <= maxHeight) {
-      chosenSize = size;
-      chosenLines = lines;
-      break;
-    }
-    if (size === 5.0) {
-      chosenSize = size;
-      const maxLines = Math.max(1, Math.floor(maxHeight / lineHeight));
-      chosenLines = lines.slice(0, maxLines);
-    }
-  }
-
-  const lineHeight = chosenSize * 1.15;
-  chosenLines.forEach((line, idx) => {
-    const y = box.y + box.height - 2.5 - chosenSize - idx * lineHeight;
-    if (y < box.y + 1.5) return;
-
-    const isBoldLine =
-      line.startsWith('Responsável:') || /^\d+ª Etapa\b/.test(line);
-
-    page.drawText(line, {
-      x: box.x + 3,
-      y,
-      size: chosenSize,
-      font: isBoldLine ? fontBold : fontRegular,
-      color: rgb(0.08, 0.1, 0.14),
-    });
-  });
-}
-
-async function fillOfficialTemplateBatch(
+async function fillEditableOfficialTemplateBatch(
   pdfDoc: PDFDocument,
   apr: APRFormData,
   stepsBatch: EtapaAPR[],
   isContinuation: boolean
 ): Promise<number> {
   const page = pdfDoc.getPages()[0];
-  const boxes = extractPageWidgetBoxes(pdfDoc, page);
+  const widgets = extractSortedWidgets(page);
 
-  if (boxes.length < 10) {
+  if (widgets.length < 10) {
     throw new Error('O PDF template não possui caixas de formulário mapeáveis.');
   }
 
-  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-  // Remove os widgets interativos para evitar erro com a fonte /JWKnoll-Medium
-  page.node.delete(PDFName.of('Annots'));
-
-  const isDC83 = apr.formulario === 'DC-83' || boxes.length >= 26;
+  const isDC83 = apr.formulario === 'DC-83' || widgets.length >= 26;
   const startDateFormatted = formatDateBR(apr.dataAtividade);
   const prepDateFormatted = formatDateBR(new Date().toISOString().slice(0, 10));
 
   let cursor = 0;
 
   if (isDC83) {
-    drawSingleLineInBox(
-      page,
-      boxes[cursor++],
+    setEditableWidgetValue(
+      widgets[cursor++],
       apr.nomeProjeto || 'Manutenção Salão do Reino',
-      fontBold,
-      8.8
+      8.5
     );
   }
 
-  drawSingleLineInBox(page, boxes[cursor++], apr.servico, fontBold, 8.8);
-  drawSingleLineInBox(page, boxes[cursor++], apr.predio, fontRegular, 8.8);
-  drawSingleLineInBox(page, boxes[cursor++], startDateFormatted, fontRegular, 8.8);
-  drawSingleLineInBox(
-    page,
-    boxes[cursor++],
+  setEditableWidgetValue(widgets[cursor++], apr.servico, 8.5);
+  setEditableWidgetValue(widgets[cursor++], apr.predio, 8.5);
+  setEditableWidgetValue(widgets[cursor++], startDateFormatted, 8.5);
+  setEditableWidgetValue(
+    widgets[cursor++],
     apr.telefonesEmergencia || 'SAMU 192 | Bombeiros 193 | Polícia 190',
-    fontRegular,
-    8.3
+    8.0
   );
 
   const footerCount = isDC83 ? 6 : 4;
-  const footerStartIndex = Math.max(cursor, boxes.length - footerCount);
+  const footerStartIndex = Math.max(cursor, widgets.length - footerCount);
 
-  if (boxes[footerStartIndex]) {
-    drawSingleLineInBox(
-      page,
-      boxes[footerStartIndex],
-      apr.encarregado,
-      fontBold,
-      8.3
-    );
-  }
-  if (boxes[footerStartIndex + 1]) {
-    drawSingleLineInBox(
-      page,
-      boxes[footerStartIndex + 1],
-      prepDateFormatted,
-      fontRegular,
-      8.3
-    );
-  }
-  if (boxes[footerStartIndex + 2]) {
-    drawSingleLineInBox(
-      page,
-      boxes[footerStartIndex + 2],
-      apr.revisadoPor || '',
-      fontBold,
-      8.3
-    );
-  }
-  if (boxes[footerStartIndex + 3]) {
-    drawSingleLineInBox(
-      page,
-      boxes[footerStartIndex + 3],
-      apr.revisadoPor ? prepDateFormatted : '',
-      fontRegular,
-      8.3
-    );
+  setEditableWidgetValue(widgets[footerStartIndex], apr.encarregado, 8.0);
+  setEditableWidgetValue(widgets[footerStartIndex + 1], prepDateFormatted, 8.0);
+  setEditableWidgetValue(
+    widgets[footerStartIndex + 2],
+    apr.revisadoPor || '',
+    8.0
+  );
+  setEditableWidgetValue(
+    widgets[footerStartIndex + 3],
+    apr.revisadoPor ? prepDateFormatted : '',
+    8.0
+  );
+
+  if (isDC83) {
+    setEditableWidgetValue(widgets[footerStartIndex + 4], '', 8.0);
+    setEditableWidgetValue(widgets[footerStartIndex + 5], '', 8.0);
   }
 
   const bodyFieldCount = footerStartIndex - cursor;
@@ -324,25 +187,84 @@ async function fillOfficialTemplateBatch(
 
   for (let row = 0; row < rowsAvailable; row++) {
     const step = stepsBatch[row];
-    if (!step) continue;
-
     const baseIdx = cursor + row * 3;
+
+    if (!step) {
+      setEditableWidgetValue(widgets[baseIdx], '', 6.5);
+      setEditableWidgetValue(widgets[baseIdx + 1], '', 6.5);
+      setEditableWidgetValue(widgets[baseIdx + 2], '', 6.2);
+      continue;
+    }
+
     const prefix = isContinuation && row === 0 ? '(continuação) ' : '';
     const stepTitle = `${prefix}${step.numero}ª Etapa - ${step.etapaServico}`;
     const controlsText = formatarControlesHierarquia(step);
 
-    if (boxes[baseIdx]) {
-      drawMultiLineInBox(page, boxes[baseIdx], stepTitle, fontRegular, fontBold);
-    }
-    if (boxes[baseIdx + 1]) {
-      drawMultiLineInBox(page, boxes[baseIdx + 1], step.perigos, fontRegular, fontBold);
-    }
-    if (boxes[baseIdx + 2]) {
-      drawMultiLineInBox(page, boxes[baseIdx + 2], controlsText, fontRegular, fontBold);
-    }
+    setEditableWidgetValue(widgets[baseIdx], stepTitle, 6.5);
+    setEditableWidgetValue(widgets[baseIdx + 1], step.perigos, 6.5);
+    setEditableWidgetValue(widgets[baseIdx + 2], controlsText, 6.2);
   }
 
   return rowsAvailable;
+}
+
+function finalizeEditableAcroForm(finalDoc: PDFDocument): void {
+  const allFieldRefs: PDFRef[] = [];
+
+  finalDoc.getPages().forEach((page, pageIdx) => {
+    const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    if (!annots) return;
+
+    for (let i = 0; i < annots.size(); i++) {
+      const rawEntry = annots.get(i);
+      const annot = annots.lookupMaybe(i, PDFDict);
+      if (!annot) continue;
+
+      const subtype = annot.lookupMaybe(PDFName.of('Subtype'), PDFName);
+      if (subtype !== PDFName.of('Widget')) continue;
+
+      const oldNameObj = annot.get(PDFName.of('T'));
+      const oldName =
+        oldNameObj instanceof PDFString || oldNameObj instanceof PDFHexString
+          ? oldNameObj.decodeText()
+          : `campo_${i}`;
+      annot.set(PDFName.of('T'), PDFString.of(`p${pageIdx + 1}_${oldName}`));
+
+      if (rawEntry instanceof PDFRef) {
+        allFieldRefs.push(rawEntry);
+      } else {
+        const ref = finalDoc.context.register(annot);
+        annots.set(i, ref);
+        allFieldRefs.push(ref);
+      }
+    }
+  });
+
+  const helvFont = finalDoc.context.register(
+    finalDoc.context.obj({
+      Type: 'Font',
+      Subtype: 'Type1',
+      BaseFont: 'Helvetica',
+      Encoding: 'WinAnsiEncoding',
+    })
+  );
+
+  const drDict = finalDoc.context.obj({
+    Font: finalDoc.context.obj({
+      Helv: helvFont,
+    }),
+  });
+
+  const acroForm = finalDoc.context.register(
+    finalDoc.context.obj({
+      Fields: finalDoc.context.obj(allFieldRefs),
+      NeedAppearances: PDFBool.True,
+      DR: drDict,
+      DA: PDFString.of('/Helv 8.5 Tf 0 g'),
+    })
+  );
+
+  finalDoc.catalog.set(PDFName.of('AcroForm'), acroForm);
 }
 
 function wrapText(text: string, maxChars: number): string[] {
@@ -535,7 +457,7 @@ self.onmessage = async (event: MessageEvent<PDFWorkerInput>) => {
     }
 
     const probeDoc = await PDFDocument.load(pdfArrayBuffer);
-    const rowsPerPage = await fillOfficialTemplateBatch(
+    const rowsPerPage = await fillEditableOfficialTemplateBatch(
       probeDoc,
       formData,
       formData.etapas.slice(0, 1),
@@ -556,11 +478,18 @@ self.onmessage = async (event: MessageEvent<PDFWorkerInput>) => {
       );
 
       const pageDoc = await PDFDocument.load(pdfArrayBuffer);
-      await fillOfficialTemplateBatch(pageDoc, formData, stepsSlice, batchIdx > 0);
+      await fillEditableOfficialTemplateBatch(
+        pageDoc,
+        formData,
+        stepsSlice,
+        batchIdx > 0
+      );
 
       const [copiedPage] = await finalDoc.copyPages(pageDoc, [0]);
       finalDoc.addPage(copiedPage);
     }
+
+    finalizeEditableAcroForm(finalDoc);
 
     const pdfBytes = await finalDoc.save();
     self.postMessage({

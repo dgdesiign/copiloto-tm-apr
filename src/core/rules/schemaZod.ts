@@ -37,6 +37,7 @@ export const etapaSchema = z.object({
 export const aprFormSchema = z.object({
   id: z.string().optional(),
   formulario: z.enum(['DC-85', 'DC-83', 'DC-97']),
+  fichaIdentificadaId: z.string().optional(),
   nomeProjeto: z.string().optional(),
   predio: z.string().min(2, 'Informe o prédio ou Salão do Reino.'),
   servico: z.string().min(3, 'Informe a descrição do serviço.'),
@@ -51,6 +52,7 @@ export const aprFormSchema = z.object({
   criteriosParada: z.array(z.string()).min(1),
   esbocosDC80: z.array(z.string()),
   origemArquivoCF: z.string().optional(),
+  observacoesTM: z.string().optional(),
 });
 
 export type ControlesHierarquia = z.infer<typeof controlesHierarquiaSchema>;

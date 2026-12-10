@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarClock,
+  CheckCircle2,
   ClipboardCheck,
   Eye,
   FileText,
@@ -13,8 +14,13 @@ import {
   Sparkles,
   Trash2,
   UserCheck,
+  Wand2,
 } from 'lucide-react';
 import { APRFormData } from '../../core/rules/schemaZod';
+import {
+  aplicarMelhoriasAutomaticas,
+  auditarAPRCompleta,
+} from '../../core/rules/altoRiscoCatalog';
 
 interface FormProps {
   templateInicial: Partial<APRFormData> | null;
@@ -100,6 +106,17 @@ export const FormularioAPR: React.FC<FormProps> = ({
     setFormData(criarEstadoPadrao());
   }, [templateInicial]);
 
+  // Monitoramento contínuo em tempo real a cada alteração digitada pelo TM
+  const auditoriaAoVivo = useMemo(
+    () => auditarAPRCompleta(formData),
+    [formData]
+  );
+
+  const handleCorrigirRestanteAgora = () => {
+    const corrigida = aplicarMelhoriasAutomaticas(formData, auditoriaAoVivo);
+    setFormData(corrigida);
+  };
+
   const calcularDiasAntecedencia = () => {
     const hoje = new Date();
     hoje.setHours(0, 0, 0, 0);
@@ -166,18 +183,56 @@ export const FormularioAPR: React.FC<FormProps> = ({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 text-slate-200">
-      <div className="bg-slate-900 border border-sky-500/30 rounded-2xl p-4 space-y-1.5">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-sky-400" />
-          <h2 className="text-sm font-bold text-white">
-            Revisão Manual · Última Conferência do TM
-          </h2>
+      {/* Monitoramento Contínuo em Tempo Real */}
+      <div
+        className={`rounded-2xl p-4 border space-y-2.5 ${
+          auditoriaAoVivo.pendencias.length === 0
+            ? 'bg-emerald-950/35 border-emerald-500/40'
+            : 'bg-amber-950/30 border-amber-500/40'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {auditoriaAoVivo.pendencias.length === 0 ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+            )}
+            <h2 className="text-xs font-bold text-white uppercase tracking-wider">
+              {auditoriaAoVivo.pendencias.length === 0
+                ? 'Revisão Manual · 100% Conforme (DC-82 / DC-85)'
+                : `Revisão Manual · ${auditoriaAoVivo.pendencias.length} ponto(s) monitorado(s)`}
+            </h2>
+          </div>
+
+          {auditoriaAoVivo.pendencias.length > 0 && (
+            <button
+              type="button"
+              onClick={handleCorrigirRestanteAgora}
+              className="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
+            >
+              <Wand2 className="w-3 h-3" />
+              <span>Aplicar Correções</span>
+            </button>
+          )}
         </div>
-        <p className="text-xs text-slate-400 leading-relaxed">
-          {alteracoesAplicadas
-            ? 'As melhorias recomendadas foram transferidas para esta APR. Confira cada etapa, adicione suas observações se desejar e visualize a versão impressa.'
-            : 'Revise os campos abaixo, faça os ajustes finais e toque em Visualizar Versão Impressa para conferir o documento antes de baixar ou compartilhar.'}
-        </p>
+
+        {auditoriaAoVivo.pendencias.length === 0 ? (
+          <p className="text-xs text-emerald-200 leading-relaxed">
+            {alteracoesAplicadas
+              ? 'Todas as melhorias foram aplicadas com sucesso. Confira os campos abaixo e toque em Visualizar Versão Impressa.'
+              : 'Todos os critérios obrigatórios estão atendidos. Você pode visualizar a versão impressa.'}
+          </p>
+        ) : (
+          <ul className="space-y-1 text-xs text-amber-100">
+            {auditoriaAoVivo.pendencias.map((p, idx) => (
+              <li key={idx} className="flex items-start gap-2">
+                <span className="text-amber-400 font-bold">•</span>
+                <span>{p.mensagem}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {diasAntecedencia < 15 && (
@@ -517,7 +572,6 @@ export const FormularioAPR: React.FC<FormProps> = ({
         })}
       </div>
 
-      {/* 3. Observações Finais do TM */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
         <div className="flex items-center gap-2">
           <MessageSquarePlus className="w-4 h-4 text-sky-400" />
@@ -561,7 +615,7 @@ export const FormularioAPR: React.FC<FormProps> = ({
           className="w-full py-3 px-4 rounded-xl font-semibold text-xs bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 flex items-center justify-center gap-2 transition-all"
         >
           <ClipboardCheck className="w-3.5 h-3.5" />
-          <span>Reavaliar no Retorno da APR</span>
+          <span>Atualizar Retorno da APR</span>
         </button>
       </div>
     </form>

@@ -146,7 +146,6 @@ export const App: React.FC = () => {
     setTela('formulario');
   };
 
-  // Botão "Analisar APR enviada pela CF" -> vai direto para Página de Retorno da APR
   const handleImportarArquivoCF = async (file: File) => {
     try {
       const { formData } = await importarAPRDePDF(file);
@@ -196,7 +195,6 @@ export const App: React.FC = () => {
     await salvarNoBancoLocal(dadosConsolidados, statusCalculado, listaErros);
   };
 
-  // Botão "Aplicar Alterações" -> transfere melhorias para a APR e abre Revisão Manual
   const handleAplicarAlteracoes = async () => {
     if (!dadosAtuais || !auditoriaAtual) return;
     const aprCorrigida = aplicarMelhoriasAutomaticas(
@@ -270,7 +268,6 @@ export const App: React.FC = () => {
     setTela('formulario');
   };
 
-  // Gera PDF em memória e abre o Visualizador de Impressão sem baixar arquivo no dispositivo
   const handleVisualizarImpressao = async (formDataRevisado: APRFormData) => {
     const {
       dadosConsolidados,
@@ -379,7 +376,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <header className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 py-3.5 sticky top-0 z-20 flex justify-between items-center">
+      <header className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 py-3.5 sticky top-0 z-30 flex justify-between items-center">
         <div>
           <h1 className="font-bold text-base text-white tracking-tight">
             Copiloto TM
@@ -392,15 +389,13 @@ export const App: React.FC = () => {
         <button
           type="button"
           onClick={() => setMostrarModalOffline(true)}
-          className="text-[11px] px-2.5 py-1.5 rounded-full bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-slate-200 font-medium flex items-center gap-1.5 transition-colors"
-          title="Armazenamento local e backup offline"
+          className="text-[11px] px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-semibold flex items-center gap-1.5 transition-colors active:scale-95"
         >
           <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
-          <span>{online ? 'Local · Online' : 'Offline'}</span>
+          <span>{online ? 'Backup · Online' : 'Backup · Offline'}</span>
         </button>
       </header>
 
-      {/* Modal de Status Offline e Backup Local */}
       {mostrarModalOffline && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
@@ -443,9 +438,8 @@ export const App: React.FC = () => {
                 {totalSalvasLocal} registro(s)
               </p>
               <p className="text-slate-400 leading-relaxed">
-                Todas as análises ficam gravadas apenas neste navegador. Use o
-                backup abaixo se quiser transferir seu histórico para outro
-                dispositivo.
+                Todas as análises ficam gravadas neste navegador. Use os botões
+                abaixo para exportar ou restaurar seu backup.
               </p>
             </div>
 
@@ -479,7 +473,6 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Pop-up Inicial */}
       {mostrarPopUpInicial && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"

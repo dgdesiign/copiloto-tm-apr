@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   Copy,
   FileDown,
+  FileEdit,
   MessageSquare,
   ShieldAlert,
   AlertCircle,
+  Sparkles,
 } from 'lucide-react';
 import { APRFormData } from '../../core/rules/schemaZod';
 import { gerarComunicacaoComissao } from '../../core/services/emailGenerator';
@@ -20,7 +22,9 @@ interface PainelProps {
   formData: APRFormData;
   statusLiberacao: 'LIBERADO' | 'LIBERADO_RESSALVAS' | 'NAO_LIBERAR';
   pendencias: string[];
+  pontosPositivos?: string[];
   gerandoPDF: boolean;
+  onEditarAPR: () => void;
   onExportarPDF: () => void;
 }
 
@@ -28,7 +32,9 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
   formData,
   statusLiberacao,
   pendencias,
+  pontosPositivos = [],
   gerandoPDF,
+  onEditarAPR,
   onExportarPDF,
 }) => {
   const [copiado, setCopiado] = useState(false);
@@ -56,7 +62,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
       corBg: 'bg-amber-950/40 border-amber-500/40 text-amber-300',
       Icone: AlertCircle,
       tag: 'ENVIAR COM RESSALVAS',
-      desc: 'Confirme os ajustes apontados abaixo junto à Comissão.',
+      desc: 'Envie os pontos de melhoria abaixo para a Comissão confirmar antes do início.',
     },
     NAO_LIBERAR: {
       corBg: 'bg-rose-950/40 border-rose-500/40 text-rose-300',
@@ -67,10 +73,13 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
   }[statusLiberacao];
 
   const StatusIcone = statusConfig.Icone;
+  const nomeRevisor = formData.revisadoPor?.trim() || '[Nome do TM]';
   const { corpo } = gerarComunicacaoComissao(
     formData,
     statusLiberacao,
-    pendencias
+    pendencias,
+    nomeRevisor,
+    pontosPositivos
   );
 
   const handleCopiarEmail = () => {
@@ -95,6 +104,13 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
     }
   };
 
+  const criticas = pendencias.filter(
+    (p) => p.includes('[Crítica]') || p.includes('[CRITICA]')
+  );
+  const melhorias = pendencias.filter(
+    (p) => !p.includes('[Crítica]') && !p.includes('[CRITICA]')
+  );
+
   return (
     <div className="space-y-4">
       {diasAntecedencia < 15 && (
@@ -105,7 +121,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
               Lembrete de planejamento ({diasAntecedencia} dias para a data):
             </strong>{' '}
             Recomenda-se enviar a APR com pelo menos 15 dias de antecedência, mas
-            a análise e o PDF seguem liberados normalmente.
+            o feedback e o PDF editável seguem liberados normalmente.
           </div>
         </div>
       )}
@@ -125,25 +141,89 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         <p className="text-xs opacity-90 leading-relaxed">{statusConfig.desc}</p>
       </div>
 
-      {pendencias.length > 0 && (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
-          <h4 className="text-amber-400 font-semibold text-sm flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>Pontos a corrigir antes da liberação</span>
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+          <h4 className="text-white font-bold text-sm flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>Feedback e Pontos de Melhoria (CF)</span>
           </h4>
-          <ul className="space-y-2 text-xs text-slate-200">
-            {pendencias.map((pendencia, idx) => (
-              <li
-                key={idx}
-                className="flex items-start gap-2.5 bg-slate-950 p-3 rounded-xl border border-slate-800/80 leading-relaxed"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0 mt-1.5" />
-                <span>{pendencia}</span>
-              </li>
-            ))}
-          </ul>
+          <button
+            type="button"
+            onClick={onEditarAPR}
+            className="text-xs px-3 py-1.5 rounded-xl bg-sky-950 hover:bg-sky-900 border border-sky-700/60 text-sky-300 font-semibold flex items-center gap-1.5 transition-colors"
+          >
+            <FileEdit className="w-3.5 h-3.5" />
+            <span>Corrigir na APR</span>
+          </button>
         </div>
-      )}
+
+        {criticas.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
+              Ajustes Obrigatórios ({criticas.length})
+            </p>
+            <ul className="space-y-2 text-xs text-slate-200">
+              {criticas.map((item, idx) => (
+                <li
+                  key={idx}
+                  className="flex items-start gap-2.5 bg-rose-950/25 p-3 rounded-xl border border-rose-500/30 leading-relaxed"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0 mt-1.5" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {melhorias.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+              Melhorias Recomendadas · DC-82 ({melhorias.length})
+            </p>
+            <ul className="space-y-2 text-xs text-slate-200">
+              {melhorias.map((item, idx) => (
+                <li
+                  key={idx}
+                  className="flex items-start gap-2.5 bg-slate-950 p-3 rounded-xl border border-amber-500/25 leading-relaxed"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0 mt-1.5" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {pendencias.length === 0 && (
+          <div className="p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/25 text-xs text-emerald-200 flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>
+              Nenhuma pendência ou ajuste pendente encontrado nesta APR.
+            </span>
+          </div>
+        )}
+
+        {pontosPositivos.length > 0 && (
+          <div className="space-y-2 pt-1 border-t border-slate-800/80">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Pontos Positivos Já Atendidos ({pontosPositivos.length})</span>
+            </p>
+            <ul className="space-y-1.5 text-xs text-slate-300">
+              {pontosPositivos.map((ok, idx) => (
+                <li
+                  key={idx}
+                  className="flex items-start gap-2 bg-slate-950/70 px-3 py-2 rounded-xl border border-slate-800/80"
+                >
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>{ok}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
 
       {formData.esbocosDC80.length > 0 && (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
@@ -243,7 +323,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
           className="w-full py-4 px-4 rounded-2xl font-semibold text-sm bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-2.5 shadow-lg shadow-emerald-950/40 active:scale-[0.99] transition-all"
         >
           <MessageSquare className="w-4 h-4" />
-          <span>Enviar Mensagem pelo WhatsApp</span>
+          <span>Enviar Feedback pelo WhatsApp</span>
         </button>
 
         <div className="grid grid-cols-2 gap-2.5">
@@ -272,7 +352,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
             className="w-full py-3.5 px-3 rounded-xl font-semibold text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white flex items-center justify-center gap-2 active:scale-[0.99] transition-all disabled:opacity-50"
           >
             <FileDown className="w-4 h-4" />
-            <span>{gerandoPDF ? 'Gerando PDF...' : 'Baixar PDF Oficial'}</span>
+            <span>{gerandoPDF ? 'Gerando PDF...' : 'PDF Oficial Editável'}</span>
           </button>
         </div>
       </div>

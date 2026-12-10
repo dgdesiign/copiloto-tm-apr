@@ -2,11 +2,11 @@ import { z } from 'zod';
 
 export const controlesHierarquiaSchema = z
   .object({
-    eliminacao: z.string().max(120).optional(),
-    substituicao: z.string().max(120).optional(),
-    engenharia: z.string().max(160).optional(),
-    administrativo: z.string().max(200).optional(),
-    epi: z.string().max(140).optional(),
+    eliminacao: z.string().max(800).optional(),
+    substituicao: z.string().max(800).optional(),
+    engenharia: z.string().max(800).optional(),
+    administrativo: z.string().max(1000).optional(),
+    epi: z.string().max(800).optional(),
   })
   .refine(
     (c) =>
@@ -24,12 +24,12 @@ export const etapaSchema = z.object({
   numero: z.number().int().positive(),
   etapaServico: z
     .string()
-    .min(5, 'Descreva a etapa do serviço.')
-    .max(150, 'Mantenha a etapa objetiva (máx. 150 caracteres).'),
+    .min(2, 'Descreva a etapa do serviço.')
+    .max(600, 'Mantenha a etapa objetiva (máx. 600 caracteres).'),
   perigos: z
     .string()
-    .min(4, 'Informe os perigos da etapa.')
-    .max(160, 'Resuma os perigos (máx. 160 caracteres).'),
+    .min(2, 'Informe os perigos da etapa.')
+    .max(600, 'Resuma os perigos (máx. 600 caracteres).'),
   controles: controlesHierarquiaSchema,
   responsavel: z.string().min(2, 'Defina o responsável.').default('DEFINIR NOME'),
 });
@@ -44,12 +44,13 @@ export const aprFormSchema = z.object({
   telefonesEmergencia: z
     .string()
     .default('SAMU 192 | Bombeiros 193 | Polícia 190'),
-  encarregado: z.string().min(3, 'Nome do responsável pela preparação é obrigatório.'),
+  encarregado: z.string().min(2, 'Nome do responsável pela preparação é obrigatório.'),
   revisadoPor: z.string().optional(),
   equipeQtd: z.number().int().positive(),
   etapas: z.array(etapaSchema).min(1, 'Adicione ao menos uma etapa.').max(12),
   criteriosParada: z.array(z.string()).min(1),
   esbocosDC80: z.array(z.string()),
+  origemArquivoCF: z.string().optional(),
 });
 
 export type ControlesHierarquia = z.infer<typeof controlesHierarquiaSchema>;

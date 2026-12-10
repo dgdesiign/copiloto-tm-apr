@@ -62,6 +62,24 @@ function formatarControlesHierarquia(etapa: EtapaAPR): string {
   return linhas.join('\n');
 }
 
+function calcularMetricasLegibilidade(apr: APRFormData): {
+  maxCharsCelula: number;
+  legivelParaImpressao: boolean;
+} {
+  let maxCharsCelula = 0;
+  apr.etapas.forEach((etapa) => {
+    const c1 = `${etapa.numero}ª Etapa - ${etapa.etapaServico}`.length;
+    const c2 = etapa.perigos.length;
+    const c3 = formatarControlesHierarquia(etapa).length;
+    maxCharsCelula = Math.max(maxCharsCelula, c1, c2, c3);
+  });
+
+  return {
+    maxCharsCelula,
+    legivelParaImpressao: maxCharsCelula <= 420,
+  };
+}
+
 function formatDateBR(isoDate: string): string {
   if (!isoDate) return '';
   const parts = isoDate.split('-');
@@ -190,9 +208,9 @@ async function fillEditableOfficialTemplateBatch(
     const baseIdx = cursor + row * 3;
 
     if (!step) {
-      setEditableWidgetValue(widgets[baseIdx], '', 6.5);
-      setEditableWidgetValue(widgets[baseIdx + 1], '', 6.5);
-      setEditableWidgetValue(widgets[baseIdx + 2], '', 6.2);
+      setEditableWidgetValue(widgets[baseIdx], '', 7.5);
+      setEditableWidgetValue(widgets[baseIdx + 1], '', 7.5);
+      setEditableWidgetValue(widgets[baseIdx + 2], '', 7.0);
       continue;
     }
 
@@ -200,9 +218,9 @@ async function fillEditableOfficialTemplateBatch(
     const stepTitle = `${prefix}${step.numero}ª Etapa - ${step.etapaServico}`;
     const controlsText = formatarControlesHierarquia(step);
 
-    setEditableWidgetValue(widgets[baseIdx], stepTitle, 6.5);
-    setEditableWidgetValue(widgets[baseIdx + 1], step.perigos, 6.5);
-    setEditableWidgetValue(widgets[baseIdx + 2], controlsText, 6.2);
+    setEditableWidgetValue(widgets[baseIdx], stepTitle, 7.5);
+    setEditableWidgetValue(widgets[baseIdx + 1], step.perigos, 7.5);
+    setEditableWidgetValue(widgets[baseIdx + 2], controlsText, 7.0);
   }
 
   return rowsAvailable;
@@ -287,7 +305,7 @@ function wrapText(text: string, maxChars: number): string[] {
 async function buildFallbackVectorPdf(
   apr: APRFormData,
   statusLiberacao: string
-): Promise<Uint8Array> {
+): Promise<{ bytes: Uint8Array; totalPages: number }> {
   const pdfDoc = await PDFDocument.create();
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -390,7 +408,7 @@ async function buildFallbackVectorPdf(
         page.drawText(ln, {
           x: 42,
           y: currentTopY - 12 - idx * 10,
-          size: 7.5,
+          size: 8,
           font: idx === 0 ? fontBold : fontRegular,
         });
       });
@@ -400,7 +418,7 @@ async function buildFallbackVectorPdf(
         page.drawText(ln, {
           x: 266,
           y: currentTopY - 12 - idx * 10,
-          size: 7.5,
+          size: 8,
           font: fontRegular,
         });
       });
@@ -408,13 +426,13 @@ async function buildFallbackVectorPdf(
       const rawControls = formatarControlesHierarquia(etapa).split('\n');
       const col3Lines: string[] = [];
       for (const rc of rawControls) {
-        col3Lines.push(...wrapText(rc, 64));
+        col3Lines.push(...wrapText(rc, 62));
       }
       col3Lines.slice(0, 8).forEach((ln, idx) => {
         page.drawText(ln, {
           x: 476,
           y: currentTopY - 12 - idx * 10,
-          size: 7.3,
+          size: 7.8,
           font: ln.startsWith('Responsável:') ? fontBold : fontRegular,
         });
       });
@@ -433,25 +451,31 @@ async function buildFallbackVectorPdf(
       )})      |      Revisado por: ${
         apr.revisadoPor || '____________________________'
       }      |      Esboços DC-80: ${apr.esbocosDC80
-        .map((e) => e.split('-')[0].trim())
+        .map((e) => e.split('—')[0].split('-')[0].trim())
         .join(', ')}`,
       { x: 36, y: 42, size: 8.5, font: fontBold }
     );
   }
 
-  return pdfDoc.save();
+  return { bytes: await pdfDoc.save(), totalPages };
 }
 
 self.onmessage = async (event: MessageEvent<PDFWorkerInput>) => {
-  try {
-    const { pdfArrayBuffer, formData, statusLiberacao } = event.data;
+  const { pdfArrayBuffer, formData, statusLiberacao } = event.data;
+  const metricas = calcularMetricasLegibilidade(formData);
 
+  try {
     if (!pdfArrayBuffer || pdfArrayBuffer.byteLength === 0) {
-      const fallbackBytes = await buildFallbackVectorPdf(formData, statusLiberacao);
+      const { bytes, totalPages } = await buildFallbackVectorPdf(
+        formData,
+        statusLiberacao
+      );
       self.postMessage({
         success: true,
-        pdfBytes: fallbackBytes,
+        pdfBytes: bytes,
         usedOfficialTemplate: false,
+        totalPages,
+        ...metricas,
       });
       return;
     }
@@ -496,17 +520,21 @@ self.onmessage = async (event: MessageEvent<PDFWorkerInput>) => {
       success: true,
       pdfBytes,
       usedOfficialTemplate: true,
+      totalPages: totalBatches,
+      ...metricas,
     });
-  } catch (error) {
+  } catch {
     try {
-      const fallbackBytes = await buildFallbackVectorPdf(
-        event.data.formData,
-        event.data.statusLiberacao
+      const { bytes, totalPages } = await buildFallbackVectorPdf(
+        formData,
+        statusLiberacao
       );
       self.postMessage({
         success: true,
-        pdfBytes: fallbackBytes,
+        pdfBytes: bytes,
         usedOfficialTemplate: false,
+        totalPages,
+        ...metricas,
       });
     } catch (innerErr) {
       self.postMessage({

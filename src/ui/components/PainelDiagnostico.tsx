@@ -73,7 +73,7 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
       corBg: 'bg-amber-950/40 border-amber-500/40 text-amber-300',
       Icone: AlertCircle,
       tag: 'AJUSTES RECOMENDADOS',
-      desc: 'Revise os pontos de melhoria abaixo e aplique as alterações antes da revisão manual.',
+      desc: 'Revise os pontos de melhoria abaixo e toque em Aplicar Alterações para corrigir automaticamente.',
     },
     NAO_LIBERAR: {
       corBg: 'bg-rose-950/40 border-rose-500/40 text-rose-300',
@@ -169,7 +169,6 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       )}
 
-      {/* 1. Status + Ficha de Trabalho Identificada */}
       <div className={`p-4 rounded-2xl border space-y-3 ${statusConfig.corBg}`}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -185,12 +184,10 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         <p className="text-xs opacity-90 leading-relaxed">{statusConfig.desc}</p>
 
         <div className="bg-black/30 border border-white/10 rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
-              <FolderCheck className="w-3.5 h-3.5" />
-              <span>Ficha de Trabalho Identificada</span>
-            </span>
-          </div>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+            <FolderCheck className="w-3.5 h-3.5" />
+            <span>Ficha de Trabalho Identificada</span>
+          </span>
           <select
             value={auditoria.fichaPrincipalId}
             onChange={(e) => onTrocarFicha(e.target.value)}
@@ -206,7 +203,6 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       </div>
 
-      {/* 2. Avaliação de Clareza, Passo a Passo e Impressão */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
           <FileCheck2 className="w-4 h-4 text-sky-400" />
@@ -267,7 +263,6 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       </div>
 
-      {/* 3. Pontos Críticos, Pontos a Melhorar e Pontos Positivos */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5">
         <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
           <h4 className="text-white font-bold text-sm flex items-center gap-2">
@@ -346,7 +341,6 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         )}
       </div>
 
-      {/* 4. Dossiê da Atividade + Esboços DC-80 */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5">
         <div className="border-b border-slate-800 pb-2.5">
           <h4 className="text-white font-bold text-sm">
@@ -396,7 +390,6 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       </div>
 
-      {/* 5. Comunicação para a Comissão (E-mail / WhatsApp) */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
           <h4 className="text-white font-bold text-sm">
@@ -439,7 +432,6 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       </div>
 
-      {/* 6. Checklist do TM */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
         <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
           <ClipboardList className="w-4 h-4 text-sky-400" />
@@ -474,7 +466,6 @@ export const PainelDiagnostico: React.FC<PainelProps> = ({
         </div>
       </div>
 
-      {/* 7. Botão Principal: Aplicar Alterações -> Revisão Manual */}
       <div className="space-y-2.5 pt-1">
         <button
           type="button"

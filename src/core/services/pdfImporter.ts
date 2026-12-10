@@ -9,6 +9,7 @@ import {
   PDFHexString,
 } from 'pdf-lib';
 import { APRFormData, EtapaAPR, ControlesHierarquia } from '../rules/schemaZod';
+import { identificarFichaTrabalho } from '../rules/altoRiscoCatalog';
 
 interface ExtractedWidget {
   name: string;
@@ -176,7 +177,7 @@ function cleanStepTitle(rawTitle: string): string {
 export async function importarAPRDePDF(
   file: File
 ): Promise<{
-  formData: Partial<APRFormData>;
+  formData: APRFormData;
   camposPreenchidosCount: number;
   avisoLeitura?: string;
 }> {
@@ -259,10 +260,10 @@ export async function importarAPRDePDF(
   let avisoLeitura: string | undefined;
   if (totalCamposComTexto === 0) {
     avisoLeitura =
-      'O PDF anexado não contém campos preenchidos editáveis (pode estar em branco ou digitalizado como imagem). Os campos foram preparados para você preencher e auditar.';
+      'O PDF anexado não possui campos editáveis preenchidos (pode estar em branco ou digitalizado como imagem). Os campos foram preparados para preenchimento.';
   }
 
-  const formData: Partial<APRFormData> = {
+  const formData: APRFormData = {
     id: crypto.randomUUID(),
     formulario: formularioDetectado,
     nomeProjeto: nomeProjeto || undefined,
@@ -298,6 +299,11 @@ export async function importarAPRDePDF(
     esbocosDC80: ['A2 — Seu local de trabalho é seguro?'],
     origemArquivoCF: file.name,
   };
+
+  const { fichaPrincipal } = identificarFichaTrabalho(formData);
+  if (fichaPrincipal) {
+    formData.fichaIdentificadaId = fichaPrincipal.id;
+  }
 
   return {
     formData,

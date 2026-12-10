@@ -15,6 +15,7 @@ import {
   Moon,
   Contrast,
   Share2,
+  Menu,
 } from 'lucide-react';
 import { TelaSelecaoAltoRisco } from './ui/components/TelaSelecaoAltoRisco';
 import { FormularioAPR } from './ui/components/FormularioAPR';
@@ -44,7 +45,12 @@ export const App: React.FC = () => {
   const [tela, setTela] = useState<
     'inicio' | 'formulario' | 'diagnostico' | 'visualizador' | 'historico'
   >('inicio');
-  const [mostrarPopUpInicial, setMostrarPopUpInicial] = useState(true);
+  const [mostrarPopUpInicial, setMostrarPopUpInicial] = useState(
+    () => localStorage.getItem('copiloto_nao_mostrar_boas_vindas') !== 'true'
+  );
+  const [menuAcessibilidadeAberto, setMenuAcessibilidadeAberto] =
+    useState(false);
+  const [naoMostrarNovamente, setNaoMostrarNovamente] = useState(false);
   const [mostrarModalOffline, setMostrarModalOffline] = useState(false);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [totalSalvasLocal, setTotalSalvasLocal] = useState<number>(0);
@@ -85,6 +91,16 @@ export const App: React.FC = () => {
   const [gerandoVisualizacao, setGerandoVisualizacao] = useState(false);
   const [pdfPreview, setPdfPreview] = useState<DadosVisualizacaoPDF | null>(
     null
+  );
+  const [formDataPendentePdf, setFormDataPendentePdf] =
+    useState<APRFormData | null>(null);
+  const [dadosPendentesStatus, setDadosPendentesStatus] = useState<{
+    status: 'LIBERADO' | 'LIBERADO_RESSALVAS' | 'NAO_LIBERAR';
+    erros: string[];
+  } | null>(null);
+  const [alertasPreImpressao, setAlertasPreImpressao] = useState<string[]>([]);
+  const [alertasComplementares, setAlertasComplementares] = useState<string[]>(
+    []
   );
 
   useEffect(() => {
@@ -131,6 +147,13 @@ export const App: React.FC = () => {
     setTema((prev) =>
       prev === 'ldc' ? 'escuro' : prev === 'escuro' ? 'contraste' : 'ldc'
     );
+  };
+
+  const fecharBoasVindas = () => {
+    if (naoMostrarNovamente) {
+      localStorage.setItem('copiloto_nao_mostrar_boas_vindas', 'true');
+    }
+    setMostrarPopUpInicial(false);
   };
 
   const avaliarDados = (formData: APRFormData) => {
@@ -322,20 +345,11 @@ export const App: React.FC = () => {
     setTela('formulario');
   };
 
-  const handleVisualizarImpressao = async (formDataRevisado: APRFormData) => {
-    const {
-      dadosConsolidados,
-      resultadoAuditoria,
-      listaErros,
-      statusCalculado,
-    } = avaliarDados(formDataRevisado);
-
-    setDadosAtuais(dadosConsolidados);
-    setAuditoriaAtual(resultadoAuditoria);
-    setPendencias(listaErros);
-    setStatus(statusCalculado);
-    await salvarNoBancoLocal(dadosConsolidados, statusCalculado, listaErros);
-
+  const gerarVisualizacaoPdf = async (
+    dadosConsolidados: APRFormData,
+    statusCalculado: 'LIBERADO' | 'LIBERADO_RESSALVAS' | 'NAO_LIBERAR',
+    listaErros: string[]
+  ) => {
     setGerandoVisualizacao(true);
 
     let pdfArrayBuffer: ArrayBuffer | undefined;
@@ -387,6 +401,69 @@ export const App: React.FC = () => {
       }
       worker.terminate();
     };
+  };
+
+  const handleVisualizarImpressao = async (formDataRevisado: APRFormData) => {
+    const {
+      dadosConsolidados,
+      resultadoAuditoria,
+      listaErros,
+      statusCalculado,
+    } = avaliarDados(formDataRevisado);
+
+    setDadosAtuais(dadosConsolidados);
+    setAuditoriaAtual(resultadoAuditoria);
+    setPendencias(listaErros);
+    setStatus(statusCalculado);
+    await salvarNoBancoLocal(dadosConsolidados, statusCalculado, listaErros);
+
+    const texto = [
+      dadosConsolidados.servico,
+      dadosConsolidados.predio,
+      ...dadosConsolidados.etapas.flatMap((e) => [
+        e.etapaServico,
+        e.perigos,
+        ...Object.values(e.controles),
+      ]),
+    ].join(' ');
+    const complementares: string[] = [];
+    if (/espaco confinado|caixa dagua|reservatorio|cisterna|valas profundas|forro fechado/i.test(texto)) {
+      complementares.push('Espaço Confinado — Permissão de Entrada em Espaço Confinado (DC-80-T G4): essencial para controlar atmosfera, vigia externo, ventilação e resgate.');
+    }
+    if (/solda|corte|esmerilhamento|trabalho a quente/i.test(texto)) {
+      complementares.push('Trabalho a Quente — Autorização para Trabalho a Quente e Relatório do Brigadista (DC-80-T G9 e G3): essenciais para controlar ignição, extintores e brigada.');
+    }
+    if (/altura|spq|telhado|queda/i.test(texto)) {
+      complementares.push('Trabalho em Altura com SPQ — Plano de Resgate para Sistema de Proteção contra Quedas (DC-80-T E5): essencial para retirar uma pessoa suspensa com rapidez.');
+    }
+    if (/cloro|produto quimico|solvente|tinta|thinner|agua sanitaria/i.test(texto)) {
+      complementares.push('Produtos Químicos — mantenha a Ficha de Dados de Segurança (FDS) disponível no local (DC-80-T D4): essencial para EPI, exposição e primeiros socorros.');
+    }
+    setAlertasComplementares(complementares);
+
+    const pre: string[] = [];
+    if (/altura|telhado|spq/i.test(texto) && !/(ancoragem|linha de vida|guarda-corpo)/i.test(texto)) {
+      pre.push('Altura acima de 1,80 m: definir linha de vida/ancoragem ou plano de resgate.');
+    }
+    if (/espaco confinado|reservatorio|caixa dagua|cisterna/i.test(texto) && !/vigia externo/i.test(texto)) {
+      pre.push('Espaço confinado: indicar vigia externo permanente e plano de resgate.');
+    }
+    if (/sol|calor|telhado|externo/i.test(texto) && !/(pausa|hidratacao|agua potavel|protetor solar)/i.test(texto)) {
+      pre.push('Exposição ao calor ou sol: incluir pausas de hidratação e protetor solar.');
+    }
+    dadosConsolidados.etapas.forEach((etapa, index) => {
+      if (!etapa.responsavel?.trim() || /definir nome/i.test(etapa.responsavel)) {
+        pre.push(`Etapa ${index + 1}: definir responsável nominal.`);
+      }
+    });
+
+    if (pre.length > 0) {
+      setAlertasPreImpressao(pre);
+      setFormDataPendentePdf(dadosConsolidados);
+      setDadosPendentesStatus({ status: statusCalculado, erros: listaErros });
+    } else {
+      await gerarVisualizacaoPdf(dadosConsolidados, statusCalculado, listaErros);
+    }
   };
 
   const registrarDataBackup = () => {
@@ -523,51 +600,56 @@ export const App: React.FC = () => {
           </p>
         </div>
 
-        {/* Barra Rápida: -A / +A / Tema / Backup */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="relative shrink-0">
           <button
             type="button"
-            onClick={() => setNivelFonte((n) => Math.max(-3, n - 1))}
-            disabled={nivelFonte <= -3}
-            className="px-2 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-40 text-xs font-bold"
-            title="Diminuir fonte de leitura"
+            onClick={() => setMenuAcessibilidadeAberto((aberto) => !aberto)}
+            className="p-2 rounded-lg bg-white/15 hover:bg-white/25"
+            aria-label="Opções de visualização e backup"
+            aria-expanded={menuAcessibilidadeAberto}
           >
-            -A
+            <Menu className="w-5 h-5" strokeWidth={1.5} />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setNivelFonte((n) => Math.min(3, n + 1))}
-            disabled={nivelFonte >= 3}
-            className="px-2 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-40 text-xs font-bold"
-            title="Aumentar fonte de leitura"
-          >
-            +A
-          </button>
+          {menuAcessibilidadeAberto && (
+            <div
+              className="absolute right-0 top-12 w-72 rounded-2xl border p-3 shadow-2xl space-y-3 text-left"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div className="space-y-2 border-b pb-3" style={{ borderColor: 'var(--border-color)' }}>
+                <p className="text-xs font-bold">Tamanho da fonte</p>
+                <div className="grid grid-cols-3 gap-2 items-center">
+                  <button type="button" onClick={() => setNivelFonte((n) => Math.max(-3, n - 1))} disabled={nivelFonte <= -3} className="py-2 rounded-lg border text-xs font-bold" style={{ borderColor: 'var(--border-color)' }}>-A</button>
+                  <span className="text-center text-xs font-bold">{100 + nivelFonte * 10}%</span>
+                  <button type="button" onClick={() => setNivelFonte((n) => Math.min(3, n + 1))} disabled={nivelFonte >= 3} className="py-2 rounded-lg border text-xs font-bold" style={{ borderColor: 'var(--border-color)' }}>+A</button>
+                </div>
+                <button type="button" onClick={() => setNivelFonte(0)} className="w-full py-2 rounded-lg border text-xs" style={{ borderColor: 'var(--border-color)' }}>Restaurar padrão</button>
+              </div>
 
-          <button
-            type="button"
-            onClick={alternarTema}
-            className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25"
-            title="Alternar tema (LDC / Escuro / Alto Contraste)"
-          >
-            {tema === 'ldc' ? (
-              <Sun className="w-4 h-4" />
-            ) : tema === 'escuro' ? (
-              <Moon className="w-4 h-4" />
-            ) : (
-              <Contrast className="w-4 h-4" />
-            )}
-          </button>
+              <div className="space-y-2 border-b pb-3" style={{ borderColor: 'var(--border-color)' }}>
+                <p className="text-xs font-bold">Tema</p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {([
+                    ['ldc', 'Tradicional (Organização)'],
+                    ['escuro', 'Escuro'],
+                    ['contraste', 'Alto Contraste'],
+                  ] as [TemaVisual, string][]).map(([valor, label]) => (
+                    <button key={valor} type="button" onClick={() => setTema(valor)} className="py-2 px-2 rounded-lg border text-xs text-left font-semibold" style={{ borderColor: valor === tema ? 'var(--brand-primary)' : 'var(--border-color)', backgroundColor: valor === tema ? 'var(--bg-subtle)' : 'transparent' }}>{label}</button>
+                  ))}
+                </div>
+              </div>
 
-          <button
-            type="button"
-            onClick={() => setMostrarModalOffline(true)}
-            className="text-[11px] px-2.5 py-1.5 rounded-full bg-white text-slate-900 font-bold flex items-center gap-1 shadow-sm"
-          >
-            <HardDrive className="w-3.5 h-3.5 text-emerald-700" />
-            <span>{online ? 'Backup' : 'Offline'}</span>
-          </button>
+              <div className="space-y-2">
+                <p className="text-xs font-bold">Backup</p>
+                <button type="button" onClick={handleExportarBackupJSON} className="w-full py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-2" style={{ borderColor: 'var(--border-color)' }}><Download className="w-3.5 h-3.5" />Exportar backup (JSON)</button>
+                <button type="button" onClick={() => { setMenuAcessibilidadeAberto(false); setMostrarModalOffline(true); }} className="w-full py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-2" style={{ borderColor: 'var(--border-color)' }}><Upload className="w-3.5 h-3.5" />Importar backup</button>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -720,10 +802,81 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {alertasComplementares.length > 0 && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div
+            className="w-full max-w-md rounded-3xl border p-5 shadow-2xl space-y-4"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+          >
+            <h3 className="text-base font-bold">Formulários complementares obrigatórios</h3>
+            <ul className="space-y-2 texto-leitura">
+              {alertasComplementares.map((item) => (
+                <li key={item} className="border-l-4 border-amber-500 pl-3">{item}</li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() => setAlertasComplementares([])}
+              className="w-full py-3 rounded-2xl text-white font-bold text-sm"
+              style={{ backgroundColor: 'var(--brand-primary)' }}
+            >
+              Entendi, continuar com a APR
+            </button>
+          </div>
+        </div>
+      )}
+
+      {alertasPreImpressao.length > 0 && (
+        <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div
+            className="w-full max-w-md rounded-3xl border p-5 shadow-2xl space-y-4"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+          >
+            <h3 className="text-base font-bold">Pontos de atenção antes da impressão</h3>
+            <ul className="space-y-2 texto-leitura list-disc pl-5">
+              {alertasPreImpressao.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAlertasPreImpressao([]);
+                  setFormDataPendentePdf(null);
+                  setDadosPendentesStatus(null);
+                }}
+                className="py-3 rounded-xl border font-bold text-xs"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                Revisar APR
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const dados = formDataPendentePdf;
+                  const pendente = dadosPendentesStatus;
+                  setAlertasPreImpressao([]);
+                  setFormDataPendentePdf(null);
+                  setDadosPendentesStatus(null);
+                  if (dados && pendente) {
+                    await gerarVisualizacaoPdf(dados, pendente.status, pendente.erros);
+                  }
+                }}
+                className="py-3 rounded-xl text-white font-bold text-xs"
+                style={{ backgroundColor: 'var(--brand-primary)' }}
+              >
+                Exportar mesmo assim
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {mostrarPopUpInicial && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
-          onClick={() => setMostrarPopUpInicial(false)}
+          onClick={fecharBoasVindas}
         >
           <div
             className="w-full max-w-md rounded-3xl border p-5 shadow-2xl space-y-4"
@@ -759,7 +912,7 @@ export const App: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setMostrarPopUpInicial(false)}
+                onClick={fecharBoasVindas}
                 className="p-2 rounded-xl border"
                 style={{
                   backgroundColor: 'var(--bg-subtle)',
@@ -787,9 +940,19 @@ export const App: React.FC = () => {
               </p>
             </div>
 
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={naoMostrarNovamente}
+                onChange={(e) => setNaoMostrarNovamente(e.target.checked)}
+                className="rounded"
+              />
+              <span>Não mostrar novamente</span>
+            </label>
+
             <button
               type="button"
-              onClick={() => setMostrarPopUpInicial(false)}
+              onClick={fecharBoasVindas}
               className="w-full py-3.5 rounded-2xl text-white font-bold text-sm"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >

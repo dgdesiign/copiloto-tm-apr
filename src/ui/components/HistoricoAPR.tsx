@@ -178,7 +178,7 @@ export const HistoricoAPR: React.FC<HistoricoProps> = ({
                   }}
                 >
                   <CopyPlus className="w-3.5 h-3.5" />
-                  <span>Reaproveitar</span>
+                  <span>Duplicar APR</span>
                 </button>
 
                 <button

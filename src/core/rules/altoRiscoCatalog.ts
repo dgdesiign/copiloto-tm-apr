@@ -895,6 +895,14 @@ function limparPontuacaoETexto(texto: string): string {
     .replace(/\.\s*([A-ZÀ-Ú])/g, '. $1')
     .replace(/([a-zà-ú])\.([A-ZÀ-Ú])/g, '$1. $2')
     .replace(/EPI['’]?S/gi, 'EPIs')
+    .replace(/\boculos\b/gi, 'óculos')
+    .replace(/\bquimica\b/gi, 'química')
+    .replace(/\benxague\b/gi, 'enxágue')
+    .replace(/\bate\b/gi, 'até')
+    .replace(/\btorneiras\b/gi, 'torneiras')
+    .replace(/\bsaida\b/gi, 'saída')
+    .replace(/\besforco fisico\b/gi, 'esforço físico')
+    .replace(/\bantiqueda\b/gi, 'antiqueda')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -961,6 +969,31 @@ export function aplicarMelhoriasAutomaticas(
       etapa.controles[nivel] = valorAtual
         ? valorAtual.replace(/\.?$/, '. ') + pend.textoCorrecaoCurto
         : pend.textoCorrecaoCurto;
+    }
+  }
+
+  const textoClimatico = normalizarTexto(
+    [copia.servico, ...copia.etapas.map((e) => e.etapaServico + ' ' + e.perigos)].join(' ')
+  );
+  if (/telhado|altura|espaco confinado|forro|solar|externo/.test(textoClimatico)) {
+    const etapaAlvo = copia.etapas.find((e) =>
+      /(telhado|altura|espaco confinado|forro|externo|solar)/.test(normalizarTexto(e.etapaServico + ' ' + e.perigos))
+    ) || copia.etapas[0];
+    if (etapaAlvo) {
+      const administrativoAtual = etapaAlvo.controles.administrativo || '';
+      const epiAtual = etapaAlvo.controles.epi || '';
+      const climaAdmin =
+        'Pausas programadas para descanso e resfriamento em local sombreado/arejado; hidratação contínua a cada 15–20 minutos; reaplicar bloqueador solar a cada 2 horas; vigia externo atento a tontura, náusea, câimbras, sudorese excessiva ou confusão mental.';
+      const climaEPI =
+        'Protetor ou bloqueador solar FPS 30 ou superior, camisa de manga comprida, proteção de pescoço/nuca e óculos com proteção UV.';
+      if (!normalizarTexto(administrativoAtual).includes('pausas programadas')) {
+        etapaAlvo.controles.administrativo =
+          limparPontuacaoETexto([administrativoAtual, climaAdmin].filter(Boolean).join(' ').replace(/\.?\s*$/, '.'));
+      }
+      if (!normalizarTexto(epiAtual).includes('protetor solar')) {
+        etapaAlvo.controles.epi =
+          limparPontuacaoETexto([epiAtual, climaEPI].filter(Boolean).join(' ').replace(/\.?\s*$/, '.'));
+      }
     }
   }
 

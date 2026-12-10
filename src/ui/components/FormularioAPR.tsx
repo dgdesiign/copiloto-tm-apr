@@ -24,6 +24,8 @@ import {
   auditarAPRCompleta,
   enxugarTextosParaImpressao,
 } from '../../core/rules/altoRiscoCatalog';
+import { CATALOGO_DC80, EsbocoDC80 } from '../../core/rules/dc80Catalog';
+import { ModalDC80 } from './ModalDC80';
 
 interface FormProps {
   templateInicial: Partial<APRFormData> | null;
@@ -76,6 +78,9 @@ export const FormularioAPR: React.FC<FormProps> = ({
         'SAMU 192 | Bombeiros 193 | Polícia 190',
       encarregado: templateInicial?.encarregado || '',
       revisadoPor: templateInicial?.revisadoPor || '',
+      preparadoEm:
+        templateInicial?.preparadoEm || new Date().toISOString().split('T')[0],
+      revisadoEm: templateInicial?.revisadoEm || '',
       equipeQtd: templateInicial?.equipeQtd || 2,
       origemArquivoCF: templateInicial?.origemArquivoCF,
       observacoesTM: templateInicial?.observacoesTM || '',
@@ -113,6 +118,8 @@ export const FormularioAPR: React.FC<FormProps> = ({
   const [mostrarOriginalDe, setMostrarOriginalDe] = useState<
     Record<string, boolean>
   >({});
+  const [esbocoSelecionado, setEsbocoSelecionado] =
+    useState<EsbocoDC80 | null>(null);
 
   useEffect(() => {
     setFormData(criarEstadoPadrao());
@@ -347,6 +354,44 @@ export const FormularioAPR: React.FC<FormProps> = ({
         )}
       </div>
 
+      <div
+        className="rounded-3xl border p-4 space-y-2.5 shadow-sm"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+        }}
+      >
+        <h3 className="font-bold text-xs">
+          Esboços DC-80-T recomendados para consideração antes do serviço
+        </h3>
+        <div className="flex flex-wrap gap-2">
+          {Array.from(new Set(auditoriaAoVivo.esbocosRecomendados)).map((item, index) => {
+            const codigo = item.match(/\b(A\d|C\d|D\d|E\d|F\d|G\d|J\d)\b/i)?.[1]?.toUpperCase();
+            const esboco = codigo ? CATALOGO_DC80[codigo] : null;
+            return (
+              <button
+                key={item + index}
+                type="button"
+                onClick={() => esboco && setEsbocoSelecionado(esboco)}
+                className="px-3 py-2 rounded-xl border text-xs font-semibold text-left"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-color)',
+                  color: 'var(--brand-primary)',
+                }}
+              >
+                {codigo ? `${codigo} — ${esboco?.titulo || item}` : item}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <ModalDC80
+        esboco={esbocoSelecionado}
+        onFechar={() => setEsbocoSelecionado(null)}
+      />
+
       {/* Peculiaridades do Prédio (Seletores Rápidos quando aplicável) */}
       {(auditoriaAoVivo.detectouTelhado || auditoriaAoVivo.detectouCaixaAgua) && (
         <div
@@ -575,6 +620,44 @@ export const FormularioAPR: React.FC<FormProps> = ({
                   ...formData,
                   equipeQtd: parseInt(e.target.value, 10) || 1,
                 })
+              }
+              className="w-full rounded-xl p-2.5 text-sm border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1">
+              DATA — Preparado por
+            </label>
+            <input
+              type="date"
+              value={formData.preparadoEm || ''}
+              onChange={(e) =>
+                setFormData({ ...formData, preparadoEm: e.target.value })
+              }
+              className="w-full rounded-xl p-2.5 text-sm border outline-none"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">
+              DATA — Revisado por
+            </label>
+            <input
+              type="date"
+              value={formData.revisadoEm || ''}
+              onChange={(e) =>
+                setFormData({ ...formData, revisadoEm: e.target.value })
               }
               className="w-full rounded-xl p-2.5 text-sm border outline-none"
               style={{

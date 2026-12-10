@@ -108,7 +108,9 @@ function writeIntoWidget(
   if (!text) return;
   if (box.fieldDict) {
     box.fieldDict.set(PDFName.of('V'), PDFString.of(text));
-    box.fieldDict.set(PDFName.of('DA'), PDFString.of('/Helv 8 Tf 0 g'));
+    box.fieldDict.set(PDFName.of('DA'), PDFString.of('/Helv 7.5 Tf 0 g'));
+    box.fieldDict.set(PDFName.of('Ff'), PDFNumber.of(4096));
+    box.fieldDict.set(PDFName.of('Q'), PDFNumber.of(0));
     return;
   }
 
@@ -134,17 +136,24 @@ function writeIntoWidget(
   }
   if (currentLine.trim()) lines.push(currentLine.trim());
 
-  let cursorY = box.y + box.height - defaultFontSize - 2;
-  for (const line of lines) {
+  let fontSize = defaultFontSize;
+  const maxLines = Math.max(1, Math.floor((box.height - 4) / (fontSize + 1.8)));
+  if (lines.length > maxLines) {
+    fontSize = Math.max(5.2, defaultFontSize * (maxLines / lines.length));
+  }
+
+  let cursorY = box.y + box.height - fontSize - 2;
+  const finalLines = lines;
+  for (const line of finalLines) {
     if (cursorY < box.y + 2) break;
     page.drawText(line, {
       x: box.x + padding,
       y: cursorY,
-      size: defaultFontSize,
+      size: fontSize,
       font,
       color: rgb(0.08, 0.1, 0.14),
     });
-    cursorY -= defaultFontSize + 1.8;
+    cursorY -= fontSize + 1.4;
   }
 }
 
@@ -212,8 +221,12 @@ async function gerarPDFFallbackEstruturado(
         formData.telefonesEmergencia +
         '   |   Preparado por: ' +
         formData.encarregado +
+        '   |   DATA: ' +
+        formatDateBR(formData.preparadoEm || formData.dataAtividade) +
         '   |   Revisado por (TM): ' +
-        (formData.revisadoPor || '—'),
+        (formData.revisadoPor || '—') +
+        '   |   DATA: ' +
+        (formData.revisadoEm ? formatDateBR(formData.revisadoEm) : '—'),
       {
         x: margin,
         y: infoY - 14,
@@ -409,10 +422,26 @@ self.onmessage = async (event: MessageEvent<WorkerPayload>) => {
         if (boxes[footerStart]) {
           writeIntoWidget(boxes[footerStart], formData.encarregado, font, page);
         }
+        if (boxes[footerStart + 1]) {
+          writeIntoWidget(
+            boxes[footerStart + 1],
+            formatDateBR(formData.preparadoEm || formData.dataAtividade),
+            font,
+            page
+          );
+        }
         if (boxes[footerStart + 2]) {
           writeIntoWidget(
             boxes[footerStart + 2],
             formData.revisadoPor || '',
+            font,
+            page
+          );
+        }
+        if (boxes[footerStart + 3]) {
+          writeIntoWidget(
+            boxes[footerStart + 3],
+            formData.revisadoEm ? formatDateBR(formData.revisadoEm) : '',
             font,
             page
           );

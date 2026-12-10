@@ -37,6 +37,8 @@ export const aprFormSchema = z.object({
   telefonesEmergencia: z.string().min(5, 'Informe os telefones de emergência.'),
   encarregado: z.string().min(2, 'Informe quem preparou a APR.'),
   revisadoPor: z.string().optional(),
+  preparadoEm: z.string().optional(),
+  revisadoEm: z.string().optional(),
   equipeQtd: z.number().int().min(1).default(2),
   etapas: z.array(etapaAPRSchema).min(1, 'Adicione pelo menos uma etapa.'),
   criteriosParada: z.array(z.string()).default([]),

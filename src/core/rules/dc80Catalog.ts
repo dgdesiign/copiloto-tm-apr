@@ -3,7 +3,35 @@ export interface EsbocoDC80 {
   titulo: string;
   resumoPontos: string[];
   textoIntegral: string;
+  notaAoOrador?: string;
+  textoTematico?: string;
+  secoes?: string[];
+  perguntasRevisao?: string[];
+  tempoTotalMinutos?: number;
 }
+
+export const ESTRUTURA_OFICIAL_DC80T = {
+  documento: 'DC-80-T 02/21',
+  series: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'],
+  totalEsboços: 82,
+  tempoPadrao: '10 MINUTOS',
+  camposObrigatorios: [
+    'Código',
+    'Título',
+    'NOTA ao orador',
+    'Texto temático',
+    'Seções e subtópicos',
+    'Perguntas de REVISÃO',
+  ],
+};
+
+export const ANEXOS_OFICIAIS_DC80T = [
+  'Guia para escolha de luvas por produto químico — D3',
+  'Pictogramas do GHS — D4',
+  'Relatório do Brigadista — G3',
+  'Tabelas de Extintores — G6',
+  'Autorização para Trabalho a Quente — G9',
+];
 
 export const CATALOGO_DC80: Record<string, EsbocoDC80> = {
   A2: {

@@ -1,4 +1,4 @@
-# Copiloto TM · Análise Preliminar de Risco (PWA Mobile)
+# Risco Zero · Análise Preliminar de Risco (PWA Mobile)
 
 Aplicativo móvel offline-first para planejamento e revisão de Análise Preliminar de Risco (DC-85 / DC-83 / DC-82).
 

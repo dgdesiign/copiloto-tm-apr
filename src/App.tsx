@@ -2,10 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ShieldAlert,
   FileEdit,
-  ClipboardCheck,
+  Eye,
   History,
   HardDrive,
-  ShieldCheck,
   X,
   Download,
   Upload,
@@ -16,12 +15,14 @@ import {
   Contrast,
   Share2,
   Menu,
+  HelpCircle,
 } from 'lucide-react';
 import { TelaSelecaoAltoRisco } from './ui/components/TelaSelecaoAltoRisco';
 import { FormularioAPR } from './ui/components/FormularioAPR';
 import { PainelDiagnostico } from './ui/components/PainelDiagnostico';
 import { VisualizadorImpressao } from './ui/components/VisualizadorImpressao';
 import { HistoricoAPR } from './ui/components/HistoricoAPR';
+import { ModalAjuda } from './ui/components/ModalAjuda';
 import { APRFormData, aprFormSchema } from './core/rules/schemaZod';
 import {
   aplicarMelhoriasAutomaticas,
@@ -29,6 +30,11 @@ import {
   ResultadoAuditoriaAPR,
 } from './core/rules/altoRiscoCatalog';
 import { importarAPRDePDF } from './core/services/pdfImporter';
+import {
+  carregarRascunhoAPR,
+  limparRascunhoAPR,
+  salvarRascunhoAPR,
+} from './core/services/aprDraft';
 import { db, APRRegistro } from './core/database/db';
 
 interface DadosVisualizacaoPDF {
@@ -41,17 +47,49 @@ interface DadosVisualizacaoPDF {
 type TemaVisual = 'ldc' | 'escuro' | 'contraste';
 type FrequenciaLembrete = 'desativado' | 'semanal' | 'mensal';
 
+function converterAPRImportada(valor: unknown): APRFormData {
+  const candidato = Array.isArray(valor)
+    ? valor.find((item) => item && typeof item === 'object')
+    : valor;
+  if (!candidato || typeof candidato !== 'object') {
+    throw new Error('O conteúdo não contém uma APR válida.');
+  }
+
+  const registro = candidato as Record<string, unknown>;
+  const formData = {
+    ...registro,
+    servico:
+      registro.servico ?? registro.descricaoServico ?? registro.servicoDescricao,
+    predio: registro.predio ?? registro.localServico ?? registro.local,
+    dataAtividade:
+      registro.dataAtividade ?? registro.dataInicio ?? registro.data,
+    telefonesEmergencia:
+      registro.telefonesEmergencia ?? registro.emergencia,
+    encarregado: registro.encarregado ?? registro.preparadoPor,
+    revisadoPor: registro.revisadoPor ?? registro.revisor,
+    preparadoEm: registro.preparadoEm ?? registro.dataPreparacao,
+    revisadoEm: registro.revisadoEm ?? registro.dataRevisao,
+    equipeQtd: registro.equipeQtd ?? registro.equipe ?? 2,
+    observacoesTM: registro.observacoesTM ?? registro.observacoes,
+    etapas: Array.isArray(registro.etapas) ? registro.etapas : [],
+  };
+  const validacao = aprFormSchema.safeParse(formData);
+  if (!validacao.success) {
+    throw new Error(
+      validacao.error.issues[0]?.message || 'Campos da APR incompletos.'
+    );
+  }
+  return validacao.data;
+}
+
 export const App: React.FC = () => {
   const [tela, setTela] = useState<
     'inicio' | 'formulario' | 'diagnostico' | 'visualizador' | 'historico'
   >('inicio');
-  const [mostrarPopUpInicial, setMostrarPopUpInicial] = useState(
-    () => localStorage.getItem('copiloto_nao_mostrar_boas_vindas') !== 'true'
-  );
   const [menuAcessibilidadeAberto, setMenuAcessibilidadeAberto] =
     useState(false);
-  const [naoMostrarNovamente, setNaoMostrarNovamente] = useState(false);
   const [mostrarModalOffline, setMostrarModalOffline] = useState(false);
+  const [mostrarModalAjuda, setMostrarModalAjuda] = useState(false);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [totalSalvasLocal, setTotalSalvasLocal] = useState<number>(0);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
@@ -149,13 +187,6 @@ export const App: React.FC = () => {
     );
   };
 
-  const fecharBoasVindas = () => {
-    if (naoMostrarNovamente) {
-      localStorage.setItem('copiloto_nao_mostrar_boas_vindas', 'true');
-    }
-    setMostrarPopUpInicial(false);
-  };
-
   const avaliarDados = (formData: APRFormData) => {
     const resultadoAuditoria = auditarAPRCompleta(formData);
     const listaErros: string[] = resultadoAuditoria.pendencias.map(
@@ -217,39 +248,76 @@ export const App: React.FC = () => {
     await atualizarContagemLocal();
   };
 
-  const handleEscolherAtividade = (template: Partial<APRFormData> | null) => {
+  const handleIniciarNovaAPR = () => {
+    limparRascunhoAPR();
     setAlteracoesAplicadas(false);
-    setTemplateSelecionado(template);
+    setTemplateSelecionado(null);
+    setDadosAtuais(null);
+    setAuditoriaAtual(null);
+    setPendencias([]);
+    setTela('formulario');
+  };
+
+  const handleContinuarRascunho = () => {
+    const rascunho = carregarRascunhoAPR();
+    if (!rascunho) return;
+    setTemplateSelecionado(rascunho);
+    setTela('formulario');
+  };
+
+  const [erroImportacao, setErroImportacao] = useState<string>('');
+
+  const ativarAPRImportada = async (formData: APRFormData) => {
+    const {
+      dadosConsolidados,
+      resultadoAuditoria,
+      listaErros,
+      statusCalculado,
+    } = avaliarDados(formData);
+
+    limparRascunhoAPR();
+    salvarRascunhoAPR(dadosConsolidados);
+    setDadosAtuais(dadosConsolidados);
+    setTemplateSelecionado(dadosConsolidados);
+    setAuditoriaAtual(resultadoAuditoria);
+    setPendencias(listaErros);
+    setStatus(statusCalculado);
+    setAlteracoesAplicadas(false);
+    setErroImportacao('');
+
+    await salvarNoBancoLocal(dadosConsolidados, statusCalculado, listaErros);
     setTela('formulario');
   };
 
   const handleImportarArquivoCF = async (file: File) => {
     try {
+      if (/\.json$/i.test(file.name) || file.type === 'application/json') {
+        const parsed: unknown = JSON.parse(await file.text());
+        await ativarAPRImportada(converterAPRImportada(parsed));
+        return;
+      }
+
       const { formData } = await importarAPRDePDF(file);
-      const {
-        dadosConsolidados,
-        resultadoAuditoria,
-        listaErros,
-        statusCalculado,
-      } = avaliarDados(formData);
-
-      setDadosAtuais(dadosConsolidados);
-      setTemplateSelecionado(dadosConsolidados);
-      setAuditoriaAtual(resultadoAuditoria);
-      setPendencias(listaErros);
-      setStatus(statusCalculado);
-      setAlteracoesAplicadas(false);
-
-      await salvarNoBancoLocal(dadosConsolidados, statusCalculado, listaErros);
-      setTela('diagnostico');
+      await ativarAPRImportada(formData);
     } catch (err) {
-      alert(
-        'Não foi possível ler o PDF anexado: ' +
-          (err instanceof Error ? err.message : 'arquivo inválido.')
-      );
+      const mensagem =
+        'Não foi possível importar a APR: ' +
+        (err instanceof Error ? err.message : 'arquivo inválido.');
+      setErroImportacao(mensagem);
     }
   };
 
+  const handleImportarTextoCF = async (texto: string) => {
+    try {
+      const parsed: unknown = JSON.parse(texto);
+      await ativarAPRImportada(converterAPRImportada(parsed));
+    } catch (err) {
+      setErroImportacao(
+        'Não foi possível importar o conteúdo colado: ' +
+          (err instanceof Error ? err.message : 'JSON inválido.')
+      );
+    }
+  };
   const handleTrocarFichaNaAnalise = async (fichaId: string) => {
     if (!dadosAtuais) return;
     const atualizado: APRFormData = {
@@ -379,13 +447,6 @@ export const App: React.FC = () => {
       { type: 'module' }
     );
 
-    worker.postMessage({
-      pdfArrayBuffer,
-      formData: dadosConsolidados,
-      statusLiberacao: statusCalculado,
-      pendencias: listaErros,
-    });
-
     worker.onmessage = (e) => {
       setGerandoVisualizacao(false);
       if (e.data.success) {
@@ -401,6 +462,19 @@ export const App: React.FC = () => {
       }
       worker.terminate();
     };
+
+    worker.onerror = (e) => {
+      setGerandoVisualizacao(false);
+      worker.terminate();
+      alert('Erro ao preparar o PDF: ' + (e.message || 'falha no processamento.'));
+    };
+
+    worker.postMessage({
+      pdfArrayBuffer,
+      formData: dadosConsolidados,
+      statusLiberacao: statusCalculado,
+      pendencias: listaErros,
+    });
   };
 
   const handleVisualizarImpressao = async (formDataRevisado: APRFormData) => {
@@ -501,8 +575,8 @@ export const App: React.FC = () => {
     ) {
       try {
         await navigator.share({
-          title: 'Backup Copiloto TM',
-          text: 'Cópia de segurança das APRs do Copiloto TM',
+          title: 'Backup Risco Zero',
+          text: 'Cópia de segurança das APRs do Risco Zero',
           files: [arquivo],
         });
         registrarDataBackup();
@@ -551,7 +625,10 @@ export const App: React.FC = () => {
       '--bg-subtle': '#F8FAFC',
       '--border-color': '#CBD5E1',
       '--text-primary': '#0F172A',
+      '--text-secondary': '#475569',
       '--brand-primary': '#2B547E',
+      '--accent-primary': '#2B547E',
+      '--bg-page': '#F1F5F9',
     } as React.CSSProperties,
     escuro: {
       '--bg-app': '#020617',
@@ -559,7 +636,10 @@ export const App: React.FC = () => {
       '--bg-subtle': '#1E293B',
       '--border-color': '#334155',
       '--text-primary': '#F1F5F9',
+      '--text-secondary': '#CBD5E1',
       '--brand-primary': '#0284C7',
+      '--accent-primary': '#0284C7',
+      '--bg-page': '#020617',
     } as React.CSSProperties,
     contraste: {
       '--bg-app': '#FFFFFF',
@@ -567,13 +647,18 @@ export const App: React.FC = () => {
       '--bg-subtle': '#F1F5F9',
       '--border-color': '#000000',
       '--text-primary': '#000000',
+      '--text-secondary': '#1F2937',
       '--brand-primary': '#1E3A8A',
+      '--accent-primary': '#1E3A8A',
+      '--bg-page': '#FFFFFF',
     } as React.CSSProperties,
   };
 
+  const rascunhoAtivo = carregarRascunhoAPR() !== null;
+
   return (
     <div
-      className="min-h-screen flex flex-col font-sans transition-colors"
+      className="min-h-screen flex flex-col font-sans antialiased transition-colors"
       style={{
         ...variaveisTema[tema],
         backgroundColor: 'var(--bg-app)',
@@ -586,18 +671,28 @@ export const App: React.FC = () => {
         'px !important; line-height: 1.5 !important; }'
       }</style>
 
-      {/* Cabeçalho Institucional Estilo LDC Brasil */}
       <header
-        className="px-3.5 py-3 sticky top-0 z-30 flex justify-between items-center gap-2 text-white shadow-md"
+        className="sticky top-0 z-30 flex items-center justify-between gap-3 px-3.5 py-3 text-white shadow-md md:px-6"
         style={{ backgroundColor: 'var(--brand-primary)' }}
       >
-        <div className="min-w-0">
-          <h1 className="font-bold text-base tracking-tight truncate">
-            Copiloto TM
+        <div className="flex min-w-0 items-center gap-5">
+          <h1 className="shrink-0 truncate text-lg font-bold tracking-tight">
+            Risco Zero
           </h1>
-          <p className="text-[11px] opacity-85 truncate">
-            APR · DC-82 / DC-85
-          </p>
+          <nav aria-label="Navegação principal" className="hidden items-center gap-1 md:flex">
+            <button type="button" onClick={() => setTela('inicio')} aria-current={tela === 'inicio' ? 'page' : undefined} className={'rz-nav-link ' + (tela === 'inicio' ? 'rz-nav-link-active' : '')}>
+              Início
+            </button>
+            <button type="button" onClick={() => setTela('formulario')} aria-current={tela === 'formulario' ? 'page' : undefined} className={'rz-nav-link ' + (tela === 'formulario' ? 'rz-nav-link-active' : '')}>
+              Editor
+            </button>
+            <button type="button" onClick={() => pdfPreview && setTela('visualizador')} disabled={!pdfPreview} aria-current={tela === 'visualizador' ? 'page' : undefined} className={'rz-nav-link ' + (tela === 'visualizador' ? 'rz-nav-link-active' : '')}>
+              Pré-visualização
+            </button>
+            <button type="button" onClick={() => setTela('historico')} aria-current={tela === 'historico' ? 'page' : undefined} className={'rz-nav-link ' + (tela === 'historico' ? 'rz-nav-link-active' : '')}>
+              Histórico
+            </button>
+          </nav>
         </div>
 
         <div className="relative shrink-0">
@@ -647,6 +742,24 @@ export const App: React.FC = () => {
                 <p className="text-xs font-bold">Backup</p>
                 <button type="button" onClick={handleExportarBackupJSON} className="w-full py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-2" style={{ borderColor: 'var(--border-color)' }}><Download className="w-3.5 h-3.5" />Exportar backup (JSON)</button>
                 <button type="button" onClick={() => { setMenuAcessibilidadeAberto(false); setMostrarModalOffline(true); }} className="w-full py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-2" style={{ borderColor: 'var(--border-color)' }}><Upload className="w-3.5 h-3.5" />Importar backup</button>
+              </div>
+
+              <div className="border-t pt-3" style={{ borderColor: 'var(--border-color)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuAcessibilidadeAberto(false);
+                    setMostrarModalAjuda(true);
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl border flex items-center gap-2.5 text-left hover:bg-[var(--bg-subtle)] transition-colors"
+                  style={{
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <HelpCircle className="w-5 h-5 shrink-0" />
+                  <span className="text-sm font-semibold">Ajuda · Como usar o app</span>
+                </button>
               </div>
             </div>
           )}
@@ -802,6 +915,11 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      <ModalAjuda
+        aberto={mostrarModalAjuda}
+        onFechar={() => setMostrarModalAjuda(false)}
+      />
+
       {alertasComplementares.length > 0 && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
           <div
@@ -873,100 +991,22 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {mostrarPopUpInicial && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
-          onClick={fecharBoasVindas}
-        >
-          <div
-            className="w-full max-w-md rounded-3xl border p-5 shadow-2xl space-y-4"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-color)',
-              color: 'var(--text-primary)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              className="flex items-start justify-between gap-3 border-b pb-3"
-              style={{ borderColor: 'var(--border-color)' }}
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className="p-2.5 rounded-2xl text-white shrink-0"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <ShieldCheck className="w-6 h-6" />
-                </div>
-                <div>
-                  <span
-                    className="text-[11px] font-bold uppercase tracking-wider"
-                    style={{ color: 'var(--brand-primary)' }}
-                  >
-                    Copiloto TM · LDC Brasil
-                  </span>
-                  <h2 className="text-base font-bold">
-                    Planejamento e Revisão de APR
-                  </h2>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={fecharBoasVindas}
-                className="p-2 rounded-xl border"
-                style={{
-                  backgroundColor: 'var(--bg-subtle)',
-                  borderColor: 'var(--border-color)',
-                }}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2 texto-leitura leading-relaxed">
-              <p>
-                • <strong>Prazo recomendado:</strong> Revise e envie a APR com
-                pelo menos <strong>15 dias de antecedência</strong>.
-              </p>
-              <p>
-                • <strong>Fluxo em camadas:</strong> Importe o PDF da Comissão,
-                aplique as melhorias automáticas, revise cada camada e confira
-                o Visualizador antes de baixar.
-              </p>
-              <p>
-                • <strong>Leitura confortável:</strong> Use <strong>-A</strong> e{' '}
-                <strong>+A</strong> no topo para ajustar o tamanho das letras
-                de leitura.
-              </p>
-            </div>
-
-            <label className="flex items-center gap-2 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={naoMostrarNovamente}
-                onChange={(e) => setNaoMostrarNovamente(e.target.checked)}
-                className="rounded"
-              />
-              <span>Não mostrar novamente</span>
-            </label>
-
-            <button
-              type="button"
-              onClick={fecharBoasVindas}
-              className="w-full py-3.5 rounded-2xl text-white font-bold text-sm"
-              style={{ backgroundColor: 'var(--brand-primary)' }}
-            >
-              Entendi, continuar
-            </button>
-          </div>
-        </div>
-      )}
-
-      <main className="flex-1 p-4 max-w-2xl mx-auto w-full pb-28">
+      <main
+        className={
+          'mx-auto w-full flex-1 pb-28 md:pb-6 ' +
+          (tela === 'formulario' || tela === 'visualizador'
+            ? 'max-w-6xl px-4 py-4 md:px-6'
+            : 'max-w-5xl p-4')
+        }
+      >
         {tela === 'inicio' && (
           <TelaSelecaoAltoRisco
-            onSelecionarTemplate={handleEscolherAtividade}
+            rascunhoAtivo={rascunhoAtivo}
+            onContinuarRascunho={handleContinuarRascunho}
+            onIniciarNova={handleIniciarNovaAPR}
             onImportarArquivoCF={handleImportarArquivoCF}
+            onImportarTextoCF={handleImportarTextoCF}
+            erroImportacao={erroImportacao}
           />
         )}
 
@@ -991,6 +1031,7 @@ export const App: React.FC = () => {
             templateInicial={templateSelecionado}
             alteracoesAplicadas={alteracoesAplicadas}
             gerandoVisualizacao={gerandoVisualizacao}
+            onVoltarInicio={() => setTela('inicio')}
             onAnalisar={executarAnalise}
             onVisualizarImpressao={handleVisualizarImpressao}
           />
@@ -1002,7 +1043,6 @@ export const App: React.FC = () => {
             pdfBytes={pdfPreview.pdfBytes}
             totalPages={pdfPreview.totalPages}
             usedOfficialTemplate={pdfPreview.usedOfficialTemplate}
-            legivelParaImpressao={pdfPreview.legivelParaImpressao}
             onVoltarRevisao={() => {
               setTemplateSelecionado(dadosAtuais);
               setTela('formulario');
@@ -1020,13 +1060,14 @@ export const App: React.FC = () => {
 
       {/* Navegação Inferior Fixa */}
       <nav
-        className="fixed bottom-0 left-0 right-0 border-t px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] z-20 shadow-lg"
+        aria-label="Navegação móvel"
+        className="fixed bottom-0 left-0 right-0 z-20 border-t px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-lg md:hidden"
         style={{
           backgroundColor: 'var(--bg-card)',
           borderColor: 'var(--border-color)',
         }}
       >
-        <div className="max-w-2xl mx-auto grid grid-cols-4 gap-1.5">
+        <div className="mx-auto grid max-w-2xl grid-cols-4 gap-1.5">
           <button
             type="button"
             onClick={() => setTela('inicio')}
@@ -1041,29 +1082,7 @@ export const App: React.FC = () => {
             }
           >
             <ShieldAlert className="w-5 h-5" />
-            <span>Alto Risco</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => dadosAtuais && setTela('diagnostico')}
-            disabled={!dadosAtuais}
-            className={
-              'py-2 px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold rounded-2xl transition-all ' +
-              (tela === 'diagnostico'
-                ? 'text-white shadow-sm'
-                : dadosAtuais
-                ? 'opacity-70'
-                : 'opacity-30 cursor-not-allowed')
-            }
-            style={
-              tela === 'diagnostico'
-                ? { backgroundColor: 'var(--brand-primary)' }
-                : undefined
-            }
-          >
-            <ClipboardCheck className="w-5 h-5" />
-            <span>Retorno APR</span>
+            <span>Início</span>
           </button>
 
           <button
@@ -1071,18 +1090,36 @@ export const App: React.FC = () => {
             onClick={() => setTela('formulario')}
             className={
               'py-2 px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold rounded-2xl transition-all ' +
-              (tela === 'formulario' || tela === 'visualizador'
+              (tela === 'formulario'
                 ? 'text-white shadow-sm'
                 : 'opacity-70')
             }
             style={
-              tela === 'formulario' || tela === 'visualizador'
+              tela === 'formulario'
                 ? { backgroundColor: 'var(--brand-primary)' }
                 : undefined
             }
           >
             <FileEdit className="w-5 h-5" />
-            <span>Revisão</span>
+            <span>Editor</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => pdfPreview && setTela('visualizador')}
+            disabled={!pdfPreview}
+            className={
+              'py-2 px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-bold rounded-2xl transition-all ' +
+              (tela === 'visualizador'
+                ? 'text-white shadow-sm'
+                : pdfPreview
+                ? 'opacity-70'
+                : 'opacity-30 cursor-not-allowed')
+            }
+            style={tela === 'visualizador' ? { backgroundColor: 'var(--brand-primary)' } : undefined}
+          >
+            <Eye className="w-5 h-5" />
+            <span>Prévia</span>
           </button>
 
           <button

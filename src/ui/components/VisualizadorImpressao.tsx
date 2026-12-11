@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -10,13 +10,13 @@ import {
   Share2,
 } from 'lucide-react';
 import { APRFormData } from '../../core/rules/schemaZod';
+import { LIMITE_TEXTO_PDF } from '../../core/rules/pdfTextLimits';
 
 interface VisualizadorProps {
   formData: APRFormData;
   pdfBytes: Uint8Array;
   totalPages: number;
   usedOfficialTemplate: boolean;
-  legivelParaImpressao: boolean;
   onVoltarRevisao: () => void;
 }
 
@@ -25,7 +25,6 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
   pdfBytes,
   totalPages,
   usedOfficialTemplate,
-  legivelParaImpressao,
   onVoltarRevisao,
 }) => {
   const nomePadrao =
@@ -37,21 +36,44 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
 
   const [nomeArquivo, setNomeArquivo] = useState(nomePadrao);
   const [mensagemStatus, setMensagemStatus] = useState<string | null>(null);
+  const urlsAbertas = useRef(new Set<string>());
 
   const blobUrl = useMemo(() => {
     const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
     return URL.createObjectURL(blob);
-  }, [new Uint8Array(pdfBytes)]);
+  }, [pdfBytes]);
 
   useEffect(() => {
     return () => {
       URL.revokeObjectURL(blobUrl);
+      urlsAbertas.current.forEach((url) => URL.revokeObjectURL(url));
+      urlsAbertas.current.clear();
     };
   }, [blobUrl]);
 
   const garantirExtensaoPdf = (nome: string) => {
     const limpo = nome.trim() || nomePadrao;
     return limpo.toLowerCase().endsWith('.pdf') ? limpo : limpo + '.pdf';
+  };
+
+  const handleAbrirPdfNativo = () => {
+    const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    urlsAbertas.current.add(url);
+    const janela = window.open('about:blank', '_blank');
+    if (janela) {
+      janela.opener = null;
+      janela.location.href = url;
+    } else {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = nomePadrao;
+      link.click();
+    }
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+      urlsAbertas.current.delete(url);
+    }, 60_000);
   };
 
   const handleImprimir = () => {
@@ -138,7 +160,36 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
     );
   };
 
-  const etapasPorPagina = formData.formulario === 'DC-83' ? 5 : 4;
+  const etapasPorPagina = 5;
+  const temCelulasExtensas = formData.etapas.some((etapa) => {
+    const partesControles = [
+      etapa.controles.eliminacao?.trim() &&
+        'Eliminação: ' + etapa.controles.eliminacao.trim(),
+      etapa.controles.substituicao?.trim() &&
+        'Substituição: ' + etapa.controles.substituicao.trim(),
+      etapa.controles.engenharia?.trim() &&
+        'Engenharia: ' + etapa.controles.engenharia.trim(),
+      etapa.controles.administrativo?.trim() &&
+        'Administrativo: ' + etapa.controles.administrativo.trim(),
+      etapa.controles.epi?.trim() &&
+        'EPI: ' + etapa.controles.epi.trim().replace(/^Usar:\s*/i, ''),
+      etapa.responsavel?.trim() &&
+        'Responsável: ' + etapa.responsavel.trim(),
+    ].filter((parte): parte is string => Boolean(parte));
+    const tamanhoControles = partesControles
+      .join('. ')
+      .replace(/\.{2,}/g, '.')
+      .replace(/;\./g, '.')
+      .replace(/\.\s*;/g, ';')
+      .replace(/\s+,/g, ',')
+      .trim().length;
+
+    return (
+      etapa.etapaServico.length > LIMITE_TEXTO_PDF.etapaServico ||
+      etapa.perigos.length > LIMITE_TEXTO_PDF.perigos ||
+      tamanhoControles > LIMITE_TEXTO_PDF.controles
+    );
+  });
   const paginasSimuladas = Array.from({ length: totalPages }, (_, idx) =>
     formData.etapas.slice(idx * etapasPorPagina, (idx + 1) * etapasPorPagina)
   );
@@ -170,23 +221,23 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
       <div
         className={
           'p-4 rounded-3xl border-2 space-y-1.5 ' +
-          (legivelParaImpressao ? 'border-emerald-500' : 'border-amber-500')
+          (temCelulasExtensas ? 'border-amber-500' : 'border-emerald-500')
         }
         style={{ backgroundColor: 'var(--bg-card)' }}
       >
         <div className="flex items-center gap-2 font-bold text-xs">
-          {legivelParaImpressao ? (
-            <>
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>
-                Prévia pronta em memória · Fonte legível para impressão
-              </span>
-            </>
-          ) : (
+          {temCelulasExtensas ? (
             <>
               <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
               <span>
                 Atenção: há células extensas que podem reduzir a letra na folha
+              </span>
+            </>
+          ) : (
+            <>
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Prévia pronta em memória · Fonte legível para impressão
               </span>
             </>
           )}
@@ -198,63 +249,67 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
         </p>
       </div>
 
-      <div className="space-y-3">
+      <div className="mx-auto max-w-6xl space-y-3">
         <div className="flex items-center justify-between px-1">
           <span className="text-xs font-bold uppercase tracking-wider opacity-75">
             Pré-visualização ({formData.formulario}{' '}
             {usedOfficialTemplate ? '· Modelo Oficial' : ''})
           </span>
-          <a
-            href={blobUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={handleAbrirPdfNativo}
             className="text-xs font-bold flex items-center gap-1 underline"
             style={{ color: 'var(--brand-primary)' }}
           >
             <span>Abrir PDF Nativo</span>
             <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          </button>
         </div>
 
         {paginasSimuladas.map((etapasPag, pageIdx) => (
           <div
             key={pageIdx}
-            className="bg-white text-slate-900 rounded-2xl p-4 shadow-md border border-slate-300 space-y-3"
+            className="space-y-3 rounded-2xl border p-4 shadow-md md:p-6"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-primary)',
+            }}
           >
-            <div className="flex items-center justify-between border-b border-slate-300 pb-2">
+            <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: 'var(--border-color)' }}>
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <p className="text-[13px] font-medium tracking-wide" style={{ color: 'var(--text-secondary)' }}>
                   Formulário {formData.formulario} · Prévia de Impressão
                 </p>
-                <h4 className="text-xs font-bold text-slate-900">
+                <h4 className="rz-section-title">
                   {formData.servico}
                 </h4>
               </div>
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-800">
+              <span className="rounded-lg px-2.5 py-1 text-[13px] font-medium" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}>
                 Página {pageIdx + 1} de {totalPages}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-100 p-2.5 rounded-xl border border-slate-200">
+            <div className="grid grid-cols-1 gap-2 rounded-xl border p-3 text-[13px] sm:grid-cols-2" style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-color)' }}>
               <div>
-                <span className="text-slate-500">Prédio: </span>
-                <strong className="text-slate-900">{formData.predio}</strong>
+                <span style={{ color: 'var(--text-secondary)' }}>Prédio: </span>
+                <strong>{formData.predio}</strong>
               </div>
               <div>
-                <span className="text-slate-500">Data: </span>
-                <strong className="text-slate-900">
+                <span style={{ color: 'var(--text-secondary)' }}>Data: </span>
+                <strong>
                   {formData.dataAtividade.split('-').reverse().join('/')}
                 </strong>
               </div>
               <div>
-                <span className="text-slate-500">Preparado por: </span>
-                <strong className="text-slate-900">
+                <span style={{ color: 'var(--text-secondary)' }}>Preparado por: </span>
+                <strong>
                   {formData.encarregado}
                 </strong>
               </div>
               <div>
-                <span className="text-slate-500">Revisado por: </span>
-                <strong className="text-slate-900">
+                <span style={{ color: 'var(--text-secondary)' }}>Revisado por: </span>
+                <strong>
                   {formData.revisadoPor || 'Pendente'}
                 </strong>
               </div>
@@ -262,49 +317,34 @@ export const VisualizadorImpressao: React.FC<VisualizadorProps> = ({
 
             <div className="space-y-2 texto-leitura">
               {etapasPag.map((etapa) => (
-                <div
-                  key={etapa.numero}
-                  className="border border-slate-300 rounded-xl p-2.5 space-y-1 bg-slate-50"
-                >
-                  <div className="flex justify-between gap-2 font-bold text-slate-900">
-                    <span>
-                      {etapa.numero}ª Etapa — {etapa.etapaServico}
-                    </span>
-                    <span className="text-[11px] text-slate-600 shrink-0">
-                      Resp.: {etapa.responsavel}
-                    </span>
+                <div key={etapa.numero} className="overflow-hidden rounded-xl border" style={{ borderColor: 'var(--border-color)' }}>
+                  <div className="flex flex-col justify-between gap-1 border-b px-3 py-2 font-semibold sm:flex-row sm:items-center" style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-color)' }}>
+                    <span>Etapa {etapa.numero}</span>
+                    <span className="font-medium">Responsável: {etapa.responsavel}</span>
                   </div>
-                  <p className="text-rose-800">
-                    <strong>Perigos:</strong> {etapa.perigos}
-                  </p>
-                  <div className="text-slate-800 space-y-0.5">
-                    {etapa.controles.eliminacao && (
-                      <p>
-                        <strong>Eliminação:</strong> {etapa.controles.eliminacao}
-                      </p>
-                    )}
-                    {etapa.controles.substituicao && (
-                      <p>
-                        <strong>Substituição:</strong>{' '}
-                        {etapa.controles.substituicao}
-                      </p>
-                    )}
-                    {etapa.controles.engenharia && (
-                      <p>
-                        <strong>Engenharia:</strong> {etapa.controles.engenharia}
-                      </p>
-                    )}
-                    {etapa.controles.administrativo && (
-                      <p>
-                        <strong>Administrativo:</strong>{' '}
-                        {etapa.controles.administrativo}
-                      </p>
-                    )}
-                    {etapa.controles.epi && (
-                      <p>
-                        <strong>EPI:</strong> {etapa.controles.epi}
-                      </p>
-                    )}
+                  <div className="grid grid-cols-1 divide-y lg:grid-cols-[24%_26%_50%] lg:divide-x lg:divide-y-0" style={{ '--tw-divide-opacity': '1', '--tw-divide-color': 'var(--border-color)' } as React.CSSProperties}>
+                    <div className="min-w-0 p-3">
+                      <h5 className="mb-1 text-[13px] font-semibold">Etapa do Serviço</h5>
+                      <p className="text-[13px] leading-relaxed">{etapa.etapaServico}</p>
+                    </div>
+                    <div className="min-w-0 p-3">
+                      <h5 className="mb-1 text-[13px] font-semibold">Riscos Identificados</h5>
+                      <p className="text-[13px] leading-relaxed">{etapa.perigos}</p>
+                    </div>
+                    <div className="min-w-0 p-3">
+                      <h5 className="mb-1 text-[13px] font-semibold">Medidas de Controle</h5>
+                      <div className="space-y-1 text-[13px] leading-relaxed">
+                        {[
+                          etapa.controles.eliminacao && ['Eliminação', etapa.controles.eliminacao],
+                          etapa.controles.substituicao && ['Substituição', etapa.controles.substituicao],
+                          etapa.controles.engenharia && ['Engenharia', etapa.controles.engenharia],
+                          etapa.controles.administrativo && ['Administrativo', etapa.controles.administrativo],
+                          etapa.controles.epi && ['EPI', etapa.controles.epi.replace(/^Usar:\s*/i, '')],
+                        ].filter((item): item is [string, string] => Boolean(item)).map(([label, texto]) => (
+                          <p key={label}><strong>{label}:</strong> {texto}</p>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
               ))}

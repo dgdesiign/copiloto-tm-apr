@@ -9,8 +9,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'templates/*.pdf'],
       manifest: {
-        name: 'Copiloto TM - Análise Preliminar de Risco',
-        short_name: 'Copiloto TM',
+        name: 'Risco Zero - Análise Preliminar de Risco',
+        short_name: 'Risco Zero',
         description: 'Planejamento e revisão de APR para manutenção (DC-82 / DC-85 / DC-83)',
         theme_color: '#0f172a',
         background_color: '#020617',

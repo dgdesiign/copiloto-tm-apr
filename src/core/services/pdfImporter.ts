@@ -107,7 +107,9 @@ function parseControlsAndResponsavel(rawControls: string): {
   responsavel: string;
 } {
   const lines = rawControls
-    .split(/\r?\n/)
+    .replace(/\s*\.\s+(?=(?:Eliminação|Substituição|Engenharia|Administrativo|EPI|Responsável)\s*:)/gi, '\n')
+    .replace(/\s*\.\s+(?=(?:Responsável|Resp\.?|EPI)\s*:)/gi, '\n')
+    .split(/\r?\n|;\s+(?=(?:Eliminação|Substituição|Engenharia|Administrativo|EPI|Responsável)\s*:)/i)
     .map((l) => l.trim())
     .filter(Boolean);
 
@@ -319,7 +321,7 @@ export async function importarAPRDePDF(
     equipeQtd: 2,
     etapas:
       etapasExtraidas.length > 0
-        ? etapasExtraidas.slice(0, 12)
+        ? etapasExtraidas
         : [
             {
               numero: 1,

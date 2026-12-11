@@ -8,8 +8,13 @@ import {
   PDFArray,
   PDFNumber,
   PDFString,
+  PDFTextField,
 } from 'pdf-lib';
 import { APRFormData, EtapaAPR } from '../rules/schemaZod';
+import {
+  higienizarRedacaoAPR,
+  LIMITE_TEXTO_PDF,
+} from '../rules/pdfTextLimits';
 
 interface WorkerPayload {
   pdfArrayBuffer?: ArrayBuffer;
@@ -26,6 +31,70 @@ interface TextBoxRect {
   fieldDict?: PDFDict;
 }
 
+const WINANSI_REPLACEMENTS: Record<string, string> = {
+  '≥': '>=',
+  '≤': '<=',
+  '→': '->',
+  '•': '-',
+  '–': '-',
+  '—': '-',
+  '“': '"',
+  '”': '"',
+  '‘': "'",
+  '’': "'",
+  '…': '...',
+};
+
+const WINANSI_EXTRA_CHARACTERS = new Set([
+  '€',
+  '‚',
+  'ƒ',
+  '„',
+  '†',
+  '‡',
+  'ˆ',
+  '‰',
+  'Š',
+  '‹',
+  'Œ',
+  'Ž',
+  '˜',
+  '™',
+  'š',
+  '›',
+  'œ',
+  'ž',
+  'Ÿ',
+]);
+
+function sanitizeWinAnsi(text: string): string {
+  const cleaned = higienizarRedacaoAPR(text)
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/[≥≤→•–—“”‘’…]/g, (character) => WINANSI_REPLACEMENTS[character]);
+
+  return Array.from(cleaned)
+    .filter((character) => {
+      const codePoint = character.codePointAt(0) ?? 0;
+      return (
+        character === '\t' ||
+        character === '\n' ||
+        character === '\r' ||
+        (codePoint >= 0x20 && codePoint <= 0x7e) ||
+        (codePoint >= 0xa0 && codePoint <= 0xff) ||
+        WINANSI_EXTRA_CHARACTERS.has(character)
+      );
+    })
+    .join('');
+}
+
+function drawSanitizedText(
+  page: PDFPage,
+  text: string,
+  options: Parameters<PDFPage['drawText']>[1]
+): void {
+  page.drawText(sanitizeWinAnsi(text), options);
+}
+
 function formatDateBR(isoDate: string): string {
   const parts = isoDate.split('-');
   if (parts.length === 3) {
@@ -35,26 +104,32 @@ function formatDateBR(isoDate: string): string {
 }
 
 function formatControlsCell(etapa: EtapaAPR): string {
-  const lines: string[] = [];
+  const partes: string[] = [];
   if (etapa.controles.eliminacao?.trim()) {
-    lines.push('Eliminação: ' + etapa.controles.eliminacao.trim());
+    partes.push('Eliminação: ' + etapa.controles.eliminacao.trim());
   }
   if (etapa.controles.substituicao?.trim()) {
-    lines.push('Substituição: ' + etapa.controles.substituicao.trim());
+    partes.push('Substituição: ' + etapa.controles.substituicao.trim());
   }
   if (etapa.controles.engenharia?.trim()) {
-    lines.push('Engenharia: ' + etapa.controles.engenharia.trim());
+    partes.push('Engenharia: ' + etapa.controles.engenharia.trim());
   }
   if (etapa.controles.administrativo?.trim()) {
-    lines.push('Administrativo: ' + etapa.controles.administrativo.trim());
+    partes.push('Administrativo: ' + etapa.controles.administrativo.trim());
   }
   if (etapa.controles.epi?.trim()) {
-    lines.push('EPI: ' + etapa.controles.epi.trim());
+    partes.push('EPI: ' + etapa.controles.epi.trim().replace(/^Usar:\s*/i, ''));
   }
   if (etapa.responsavel?.trim()) {
-    lines.push('Responsável: ' + etapa.responsavel.trim());
+    partes.push('Responsável: ' + etapa.responsavel.trim());
   }
-  return lines.join('\n');
+  return partes
+    .join('. ')
+    .replace(/\.{2,}/g, '.')
+    .replace(/;\./g, '.')
+    .replace(/\.\s*;/g, ';')
+    .replace(/\s+,/g, ',')
+    .trim();
 }
 
 function getSortedPageWidgets(page: PDFPage): TextBoxRect[] {
@@ -98,62 +173,153 @@ function getSortedPageWidgets(page: PDFPage): TextBoxRect[] {
   });
 }
 
+function registerWidgetFieldsAsAcroFields(
+  pdfDoc: PDFDocument,
+  page: PDFPage
+): void {
+  const acroForm = pdfDoc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
+  const fields = acroForm?.lookupMaybe(PDFName.of('Fields'), PDFArray);
+  const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+  if (!fields || fields.size() > 0 || !annots) return;
+
+  for (let i = 0; i < annots.size(); i++) {
+    const annot = annots.lookupMaybe(i, PDFDict);
+    if (
+      annot?.lookupMaybe(PDFName.of('Subtype'), PDFName) ===
+        PDFName.of('Widget') &&
+      annot.has(PDFName.of('FT'))
+    ) {
+      fields.push(annots.get(i));
+    }
+  }
+}
+
+function registerCopiedPageWidgetsAsAcroFields(
+  pdfDoc: PDFDocument,
+  page: PDFPage
+): void {
+  pdfDoc.getForm();
+  const acroForm = pdfDoc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
+  const fields = acroForm?.lookupMaybe(PDFName.of('Fields'), PDFArray);
+  const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+  if (!fields || !annots) return;
+
+  for (let i = 0; i < annots.size(); i++) {
+    const annot = annots.lookupMaybe(i, PDFDict);
+    if (
+      annot?.lookupMaybe(PDFName.of('Subtype'), PDFName) ===
+        PDFName.of('Widget') &&
+      annot.has(PDFName.of('FT'))
+    ) {
+      fields.push(annots.get(i));
+    }
+  }
+}
+
+function normalizarTituloEtapa(texto: string): string {
+  const inicialMaiuscula = texto.replace(
+    /^(\s*)([a-zà-ú])/,
+    (_match, espacos: string, letra: string) =>
+      espacos + letra.toLocaleUpperCase('pt-BR')
+  );
+  return inicialMaiuscula.replace(
+    /([—:]\s*)([a-zà-ú])/g,
+    (_match, separador: string, letra: string) =>
+      separador + letra.toLocaleUpperCase('pt-BR')
+  );
+}
+
 function writeIntoWidget(
   box: TextBoxRect,
   text: string,
   font: Awaited<ReturnType<PDFDocument['embedFont']>>,
   page: PDFPage,
-  defaultFontSize = 8.2
+  defaultFontSize = 7
 ) {
-  if (!text) return;
+  text = sanitizeWinAnsi(text);
   if (box.fieldDict) {
+    let fontSize = 7;
+    const minFontSize = 6.5;
+    const maxWidth = Math.max(10, box.width - 7);
+    const lines = text.split('\n');
+    const contarLinhas = (tamanho: number) => {
+      let lineCount = 0;
+      for (const paragraph of lines) {
+        let currentLine = '';
+        for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+          const candidate = currentLine ? currentLine + ' ' + word : word;
+          if (font.widthOfTextAtSize(candidate, tamanho) <= maxWidth) {
+            currentLine = candidate;
+          } else {
+            lineCount++;
+            currentLine = word;
+          }
+        }
+        if (currentLine) lineCount++;
+      }
+      return lineCount;
+    };
+    const maxLinesAtSize = (tamanho: number) =>
+      Math.max(1, Math.floor((box.height - 4) / (tamanho * 1.22)));
+    if (contarLinhas(fontSize) > maxLinesAtSize(fontSize)) {
+      fontSize = minFontSize;
+    }
+
     box.fieldDict.set(PDFName.of('V'), PDFString.of(text));
-    box.fieldDict.set(PDFName.of('DA'), PDFString.of('/Helv 7.5 Tf 0 g'));
-    box.fieldDict.set(PDFName.of('Ff'), PDFNumber.of(4096));
+    box.fieldDict.set(
+      PDFName.of('DA'),
+      PDFString.of('/Helv ' + fontSize + ' Tf 8.5 TL 0 g')
+    );
+    const currentFlags =
+      box.fieldDict.lookupMaybe(PDFName.of('Ff'), PDFNumber)?.asNumber() ?? 0;
+    box.fieldDict.set(PDFName.of('Ff'), PDFNumber.of(currentFlags | 4096));
     box.fieldDict.set(PDFName.of('Q'), PDFNumber.of(0));
     return;
   }
+  if (!text) return;
 
   const padding = 3.5;
   const maxWidth = Math.max(10, box.width - padding * 2);
-  const words = text.replace(/\n/g, ' \n ').split(' ');
-  const lines: string[] = [];
-  let currentLine = '';
-
-  for (const word of words) {
-    if (word === '\n') {
-      lines.push(currentLine.trim());
-      currentLine = '';
-      continue;
+  const quebrarLinhas = (fontSize: number) => {
+    const lines: string[] = [];
+    let currentLine = '';
+    for (const word of text.replace(/\n/g, ' \n ').split(' ')) {
+      if (word === '\n') {
+        lines.push(currentLine.trim());
+        currentLine = '';
+        continue;
+      }
+      const testLine = currentLine ? currentLine + ' ' + word : word;
+      if (font.widthOfTextAtSize(testLine, fontSize) <= maxWidth) {
+        currentLine = testLine;
+      } else {
+        if (currentLine) lines.push(currentLine.trim());
+        currentLine = word;
+      }
     }
-    const testLine = currentLine ? currentLine + ' ' + word : word;
-    if (font.widthOfTextAtSize(testLine, defaultFontSize) <= maxWidth) {
-      currentLine = testLine;
-    } else {
-      if (currentLine) lines.push(currentLine.trim());
-      currentLine = word;
-    }
-  }
-  if (currentLine.trim()) lines.push(currentLine.trim());
-
-  let fontSize = defaultFontSize;
-  const maxLines = Math.max(1, Math.floor((box.height - 4) / (fontSize + 1.8)));
+    if (currentLine.trim()) lines.push(currentLine.trim());
+    return lines;
+  };
+  let fontSize = 7;
+  let lines = quebrarLinhas(fontSize);
+  const lineHeight = 8.5;
+  const maxLines = Math.max(1, Math.floor((box.height - 4) / lineHeight));
   if (lines.length > maxLines) {
-    fontSize = Math.max(5.2, defaultFontSize * (maxLines / lines.length));
+    fontSize = 6.5;
+    lines = quebrarLinhas(fontSize);
   }
 
   let cursorY = box.y + box.height - fontSize - 2;
-  const finalLines = lines;
-  for (const line of finalLines) {
+  for (const line of lines) {
     if (cursorY < box.y + 2) break;
-    page.drawText(line, {
+    drawSanitizedText(page, line, {
       x: box.x + padding,
       y: cursorY,
       size: fontSize,
       font,
       color: rgb(0.08, 0.1, 0.14),
     });
-    cursorY -= fontSize + 1.4;
+    cursorY -= lineHeight;
   }
 }
 
@@ -164,7 +330,7 @@ async function gerarPDFFallbackEstruturado(
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 
-  const etapasPorPagina = 4;
+  const etapasPorPagina = 5;
   const totalPages = Math.max(
     1,
     Math.ceil(formData.etapas.length / etapasPorPagina)
@@ -183,7 +349,8 @@ async function gerarPDFFallbackEstruturado(
       color: rgb(0.17, 0.33, 0.49),
     });
 
-    page.drawText(
+    drawSanitizedText(
+      page,
       'ANÁLISE PRELIMINAR DE RISCO (' +
         formData.formulario +
         ') — Página ' +
@@ -200,7 +367,8 @@ async function gerarPDFFallbackEstruturado(
     );
 
     const infoY = height - 74;
-    page.drawText(
+    drawSanitizedText(
+      page,
       'Prédio: ' +
         formData.predio +
         '   |   Serviço: ' +
@@ -216,7 +384,8 @@ async function gerarPDFFallbackEstruturado(
       }
     );
 
-    page.drawText(
+    drawSanitizedText(
+      page,
       'Emergência: ' +
         formData.telefonesEmergencia +
         '   |   Preparado por: ' +
@@ -249,21 +418,21 @@ async function gerarPDFFallbackEstruturado(
       color: rgb(0.9, 0.93, 0.96),
     });
 
-    page.drawText('ETAPA DO SERVIÇO', {
+    drawSanitizedText(page, 'ETAPA DO SERVIÇO', {
       x: margin + 6,
       y: tableTop - 14,
       size: 8,
       font: fontBold,
       color: rgb(0.1, 0.15, 0.22),
     });
-    page.drawText('PERIGOS IDENTIFICADOS', {
+    drawSanitizedText(page, 'PERIGOS IDENTIFICADOS', {
       x: margin + col1W + 6,
       y: tableTop - 14,
       size: 8,
       font: fontBold,
       color: rgb(0.1, 0.15, 0.22),
     });
-    page.drawText('MEDIDAS DE CONTROLE E RESPONSÁVEL', {
+    drawSanitizedText(page, 'MEDIDAS DE CONTROLE E RESPONSÁVEL', {
       x: margin + col1W + col2W + 6,
       y: tableTop - 14,
       size: 8,
@@ -275,7 +444,7 @@ async function gerarPDFFallbackEstruturado(
       p * etapasPorPagina,
       (p + 1) * etapasPorPagina
     );
-    const rowHeight = 104;
+    const rowHeight = 72;
 
     slice.forEach((etapa, idx) => {
       const rowBottom = tableTop - 20 - (idx + 1) * rowHeight;
@@ -310,14 +479,14 @@ async function gerarPDFFallbackEstruturado(
         etapa.numero + 'ª Etapa: ' + etapa.etapaServico,
         fontRegular,
         page,
-        8
+        7
       );
       writeIntoWidget(
         { x: margin + col1W, y: rowBottom, width: col2W, height: rowHeight },
         etapa.perigos,
         fontRegular,
         page,
-        8
+        7
       );
       writeIntoWidget(
         {
@@ -329,7 +498,7 @@ async function gerarPDFFallbackEstruturado(
         formatControlsCell(etapa),
         fontRegular,
         page,
-        7.8
+        7
       );
     });
   }
@@ -344,42 +513,34 @@ self.onmessage = async (event: MessageEvent<WorkerPayload>) => {
   try {
     let legivelParaImpressao = true;
     formData.etapas.forEach((e) => {
-      const soma = [
-        e.controles.eliminacao,
-        e.controles.substituicao,
-        e.controles.engenharia,
-        e.controles.administrativo,
-        e.controles.epi,
-      ]
-        .filter(Boolean)
-        .join(' ').length;
-      if (e.etapaServico.length > 130 || e.perigos.length > 145 || soma > 280) {
+      const soma = formatControlsCell(e).length;
+      if (
+        e.etapaServico.length > LIMITE_TEXTO_PDF.etapaServico ||
+        e.perigos.length > LIMITE_TEXTO_PDF.perigos ||
+        soma > LIMITE_TEXTO_PDF.controles
+      ) {
         legivelParaImpressao = false;
       }
     });
 
     if (pdfArrayBuffer && pdfArrayBuffer.byteLength > 100) {
-      const pdfDoc = await PDFDocument.load(pdfArrayBuffer, {
-        ignoreEncryption: true,
-      });
-      const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+      const templateBytes = new Uint8Array(pdfArrayBuffer);
       const isDC83 = formData.formulario === 'DC-83';
-      const rowsPerPage = isDC83 ? 5 : 4;
+      const rowsPerPage = 5;
       const neededPages = Math.max(
         1,
         Math.ceil(formData.etapas.length / rowsPerPage)
       );
-
-      while (pdfDoc.getPageCount() < neededPages) {
-        const [copiedPage] = await pdfDoc.copyPages(pdfDoc, [0]);
-        pdfDoc.addPage(copiedPage);
-      }
-
-      const pages = pdfDoc.getPages();
-      let stepIdx = 0;
+      const finalDoc = await PDFDocument.create();
 
       for (let p = 0; p < neededPages; p++) {
-        const page = pages[p];
+        const pageDoc = await PDFDocument.load(templateBytes, {
+          ignoreEncryption: true,
+        });
+        const font = await pageDoc.embedFont(StandardFonts.Helvetica);
+        const page = pageDoc.getPage(0);
+        registerWidgetFieldsAsAcroFields(pageDoc, page);
+        const form = pageDoc.getForm();
         const boxes = getSortedPageWidgets(page);
         let cursor = 0;
 
@@ -398,24 +559,36 @@ self.onmessage = async (event: MessageEvent<WorkerPayload>) => {
 
         const footerCount = isDC83 ? 6 : 4;
         const footerStart = Math.max(cursor, boxes.length - footerCount);
+        const etapasDaPagina = formData.etapas.slice(
+          p * rowsPerPage,
+          (p + 1) * rowsPerPage
+        );
 
         for (let r = 0; r < rowsPerPage && cursor + 2 < footerStart; r++) {
-          const etapa = formData.etapas[stepIdx++];
-          if (!etapa) break;
+          const etapa = etapasDaPagina[r];
+          const etapaTexto = etapa
+            ? etapa.numero + 'ª Etapa: ' + normalizarTituloEtapa(etapa.etapaServico)
+            : '';
           writeIntoWidget(
             boxes[cursor++],
-            etapa.numero + 'ª Etapa: ' + etapa.etapaServico,
+            etapaTexto,
             font,
             page,
-            8
+            7
           );
-          writeIntoWidget(boxes[cursor++], etapa.perigos, font, page, 8);
           writeIntoWidget(
             boxes[cursor++],
-            formatControlsCell(etapa),
+            etapa?.perigos || '',
             font,
             page,
-            7.8
+            7
+          );
+          writeIntoWidget(
+            boxes[cursor++],
+            etapa ? formatControlsCell(etapa) : '',
+            font,
+            page,
+            7
           );
         }
 
@@ -446,9 +619,27 @@ self.onmessage = async (event: MessageEvent<WorkerPayload>) => {
             page
           );
         }
+
+        for (const field of form.getFields()) {
+          if (field instanceof PDFTextField) {
+            field.setText(sanitizeWinAnsi(field.getText() || ''));
+          }
+        }
+        form.updateFieldAppearances(font);
+        if (p > 0) {
+          form.getFields().forEach((field, index) => {
+            const partialName = field.acroField.getPartialName();
+            field.acroField.setPartialName(
+              (partialName || 'Campo' + (index + 1)) + '_p' + (p + 1)
+            );
+          });
+        }
+        const [copiedPage] = await finalDoc.copyPages(pageDoc, [0]);
+        finalDoc.addPage(copiedPage);
+        registerCopiedPageWidgetsAsAcroFields(finalDoc, copiedPage);
       }
 
-      const pdfBytes = await pdfDoc.save();
+      const pdfBytes = await finalDoc.save();
       self.postMessage({
         success: true,
         pdfBytes,

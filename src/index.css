@@ -3,9 +3,194 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+      sans-serif;
+  }
+
   html {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen,
-      Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+      sans-serif;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-width: 320px;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+      sans-serif;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+}
+
+.rz-page-title {
+  color: var(--text-primary);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.rz-section-title {
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.rz-field-label {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.rz-helper-text {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.editor-executivo {
+  color: var(--text-primary);
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    sans-serif;
+  text-rendering: optimizeLegibility;
+}
+
+.editor-executivo textarea,
+.editor-executivo input,
+.editor-executivo select {
+  border-color: var(--border-color);
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.editor-executivo label,
+.editor-executivo .texto-auxiliar {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.editor-executivo textarea {
+  min-height: 120px;
+  padding: 0.75rem;
+  font-size: 15px;
+  line-height: 1.625;
+  transition: height 150ms ease;
+}
+
+.editor-executivo input,
+.editor-executivo select {
+  font-size: 15px;
+  line-height: 1.625;
+}
+
+.editor-executivo textarea:focus,
+.editor-executivo input:focus,
+.editor-executivo select:focus {
+  border-color: var(--brand-primary);
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 20%);
+}
+
+.rz-btn {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 0.75rem;
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  transition: background-color 150ms ease, border-color 150ms ease,
+    color 150ms ease, box-shadow 150ms ease;
+}
+
+.rz-btn:focus-visible,
+.rz-nav-link:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.rz-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.rz-btn-primary {
+  background-color: var(--brand-primary);
+  color: #fff;
+}
+
+.rz-btn-primary:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.rz-btn-secondary {
+  border-color: var(--border-color);
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.rz-btn-secondary:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+.rz-btn-destructive {
+  border-color: color-mix(in srgb, #dc2626 35%, var(--border-color));
+  background-color: var(--bg-card);
+  color: color-mix(in srgb, #dc2626 72%, var(--text-primary));
+}
+
+.rz-btn-destructive:hover:not(:disabled) {
+  background-color: color-mix(in srgb, #dc2626 7%, var(--bg-card));
+}
+
+.rz-nav-link {
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: rgb(255 255 255 / 84%);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.rz-nav-link:hover:not(:disabled),
+.rz-nav-link-active {
+  background-color: rgb(255 255 255 / 16%);
+  color: #fff;
+}
+
+.rz-nav-link:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.rz-home-card {
+  border-color: var(--border-color);
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.rz-home-card:hover {
+  border-color: var(--brand-primary);
+}
+
+@media (max-width: 767px) {
+  .rz-btn-toolbar {
+    min-width: 0;
+    padding-right: 0.625rem;
+    padding-left: 0.625rem;
+    font-size: 0.75rem;
   }
 }

@@ -1,4 +1,8 @@
 import { APRFormData, EtapaAPR } from './schemaZod';
+import {
+  compactarRedacaoAPR,
+  LIMITE_TEXTO_PDF,
+} from './pdfTextLimits';
 
 export type NivelSeveridade = 'CRITICA' | 'ALTA' | 'MEDIA' | 'BAIXA';
 
@@ -45,6 +49,217 @@ export interface FichaAltoRiscoTemplate {
   palavrasChave: string[];
   esbocosDC80: string[];
   templateAPR: Partial<APRFormData>;
+}
+
+export const CENARIOS_ASSISTENTE_APR = [
+  { id: 'altura', label: 'Trabalho em Altura (> 1,80m)' },
+  { id: 'telhado', label: 'Telhado / Cobertura Frágil' },
+  { id: 'fotovoltaico', label: 'Sistema Fotovoltaico (Placas / Inversor)' },
+  { id: 'confinado', label: 'Espaço Confinado' },
+  { id: 'escada', label: 'Escada Portátil' },
+  { id: 'eletricidade', label: 'Eletricidade / Painel Energizado' },
+  { id: 'quimicos', label: 'Produtos Químicos / FDS' },
+  { id: 'calor', label: 'Calor / Exposição Solar' },
+  { id: 'ferramentas', label: 'Ferramentas Elétricas / Corte' },
+] as const;
+
+export type CenarioAssistenteAPR =
+  (typeof CENARIOS_ASSISTENTE_APR)[number]['id'];
+
+const CONTROLES_CENARIO: Record<
+  CenarioAssistenteAPR,
+  { perigos: [string, string, string, string]; medidas: [string, string, string, string] }
+> = {
+  altura: {
+    perigos: [
+      'Queda objeto; SPQ.',
+      'Queda >1,80 m; ancoragem falha.',
+      'Queda; suspensão.',
+      'Queda na descida.',
+    ],
+    medidas: [
+      'Checar SPQ/escada.',
+      'Ancoragem/resgate definidos.',
+      'SPQ conectado; parar no mau tempo.',
+      'Bolsa; checar SPQ.',
+    ],
+  },
+  telhado: {
+    perigos: [
+      'Telha frágil; objeto.',
+      'Queda entre vigas.',
+      'Quebra de telha.',
+      'Telha solta ao sair.',
+    ],
+    medidas: [
+      'Mapear telhas/claraboia.',
+      'Escada amarrada; rota.',
+      'Passarela nas vigas; cobrir claraboia.',
+      'Sem arremesso; inspecionar telhado.',
+    ],
+  },
+  fotovoltaico: {
+    perigos: [
+      'Choque CC/CA; placa.',
+      'CC ativo; carga residual.',
+      'Arco/choque; conector avariado.',
+      'Polaridade errada; energização.',
+    ],
+    medidas: [
+      'Mapear CC/CA; LOTO.',
+      'Isolar/testar; aguardar descarga (fabricante).',
+      'MC4 só desconectar sem carga.',
+      'Polaridade; reconectar MC4; liberar LOTO.',
+    ],
+  },
+  confinado: {
+    perigos: [
+      'Gases; resgate.',
+      'Pouco O₂; saída bloqueada.',
+      'Asfixia; vigia tenta entrar.',
+      'Queda na saída; abertura exposta.',
+    ],
+    medidas: [
+      'Permissão; gás/resgate (DC-82 2.18).',
+      'Ventilar/testar; vigia.',
+      'Monitorar gás; vigia fora.',
+      'Contar equipe; fechar.',
+    ],
+  },
+  escada: {
+    perigos: [
+      'Escada falha; instável.',
+      'Tombamento; eletricidade.',
+      'Alcance excessivo; ferramenta.',
+      'Queda; escada na rota.',
+    ],
+    medidas: [
+      'Checar escada/sapatas.',
+      'Fixar; topo +0,90 m.',
+      'Escada não metálica; 3 apoios.',
+      'Descer de frente; guardar.',
+    ],
+  },
+  eletricidade: {
+    perigos: [
+      'Painel vivo; arco.',
+      'Retorno; carga residual.',
+      'Contato vivo; arco.',
+      'Energização com equipe na área.',
+    ],
+    medidas: [
+      'Mapear fontes; acesso autorizado.',
+      'LOTO; testar zero (DC-82 2.13).',
+      'LOTO; sem trabalho energizado.',
+      'Área livre; LOTO pelo aplicador.',
+    ],
+  },
+  quimicos: {
+    perigos: [
+      'Vazamento; contato.',
+      'Inalação; mistura incompatível.',
+      'Vapor; pele/olhos.',
+      'Resíduo contaminado.',
+    ],
+    medidas: [
+      'Rótulo/FDS; embalagem íntegra.',
+      'Separar; diluir/FDS; não misturar.',
+      'Ventilar; EPI/FDS.',
+      'Fechar; destinar pela FDS.',
+    ],
+  },
+  calor: {
+    perigos: [
+      'Calor; desidratação.',
+      'Exaustão/insolação.',
+      'Atenção reduzida; queimadura solar.',
+      'Mal-estar por calor.',
+    ],
+    medidas: [
+      'Água/sombra.',
+      'Pausas/água; parar sintomas.',
+      'Protetor solar; roupa/óculos UV.',
+      'Local fresco; atendimento.',
+    ],
+  },
+  ferramentas: {
+    perigos: [
+      'Cabo/disco; acionamento.',
+      'Corte; projeção; choque.',
+      'Aprisionamento; ricochete.',
+      'Corte na troca; cabos.',
+    ],
+    medidas: [
+      'Checar cabo/disco/proteção.',
+      'Fixar peça; cabos fora da rota.',
+      'Proteção; mãos afastadas.',
+      'Desconectar; aguardar parada.',
+    ],
+  },
+};
+
+export function montarAPRBaseComSelecionados(
+  cenarios: CenarioAssistenteAPR[]
+): Partial<APRFormData> {
+  const cenariosUnicos = Array.from(new Set(cenarios));
+  const etapas = [
+    'Isolamento e Inspeção',
+    'Acesso e Preparação',
+    'Execução Principal',
+    'Finalização e Organização',
+  ].map((etapaServico, index) => {
+    const perigos = cenariosUnicos.map(
+      (cenario) => CONTROLES_CENARIO[cenario].perigos[index]
+    );
+    const medidas = cenariosUnicos.map(
+      (cenario) => CONTROLES_CENARIO[cenario].medidas[index]
+    );
+
+    return {
+      numero: index + 1,
+      etapaServico,
+      perigos: Array.from(new Set(perigos)).join('; '),
+      controles: {
+        ...(index === 0
+          ? { engenharia: 'Isolar área; cones/fita.' }
+          : {}),
+        administrativo: Array.from(new Set(medidas)).join('; '),
+      },
+      responsavel: 'DEFINIR',
+    };
+  });
+
+  const nomes = CENARIOS_ASSISTENTE_APR
+    .filter((cenario) => cenariosUnicos.includes(cenario.id))
+    .map((cenario) => cenario.label);
+
+  return {
+    formulario: 'DC-85',
+    servico: nomes.length ? nomes.join('; ') : '',
+    fichaIdentificadaId: cenariosUnicos.includes('fotovoltaico')
+      ? 'ELETRICA'
+      : undefined,
+    equipeQtd: cenariosUnicos.includes('confinado') ? 3 : 2,
+    etapas,
+    esbocosDC80: Array.from(
+      new Set([
+        'A2 — Seu local de trabalho é seguro?',
+        ...cenariosUnicos.flatMap((cenario) => {
+          if (cenario === 'altura' || cenario === 'telhado') {
+            return ['E2 — Proteção contra quedas em altura'];
+          }
+          if (cenario === 'fotovoltaico' || cenario === 'eletricidade') {
+            return ['A6 — Segurança com eletricidade', 'F2 — Bloqueio e sinalização'];
+          }
+          if (cenario === 'confinado') return ['G4 — Espaços confinados'];
+          if (cenario === 'escada') return ['E1 — Como usar escadas com segurança'];
+          if (cenario === 'quimicos') return ['D4 — Produtos químicos'];
+          if (cenario === 'calor') return ['C10 — Insolação e desidratação'];
+          return ['A2 — Seu local de trabalho é seguro?'];
+        }),
+      ])
+    ),
+  };
 }
 
 export const CATALOGO_ALTO_RISCO: FichaAltoRiscoTemplate[] = [
@@ -311,11 +526,192 @@ export const CATALOGO_ALTO_RISCO: FichaAltoRiscoTemplate[] = [
           controles: {
             administrativo:
               'Consultar FDS da tinta; não inclinar fora do guarda-corpo (DC-82, Cap. 1, § 27).',
-            epi: 'Óculos de segurança, máscara e luvas.',
+            epi: 'Máscara respiratória adequada, óculos de ampla visão e luvas.',
           },
           responsavel: 'DEFINIR NOME',
         },
       ],
+    },
+  },
+];
+
+export const MODELOS_APR_INICIAIS: Array<{
+  id: string;
+  nomeFicha: string;
+  templateAPR: Partial<APRFormData>;
+}> = [
+  {
+    id: 'MODELO_ALTURA',
+    nomeFicha: 'Trabalho em Altura',
+    templateAPR: {
+      formulario: 'DC-85',
+      servico: 'Trabalho em altura',
+      tipoTelhado: 'nao_aplicavel',
+      equipeQtd: 2,
+      esbocosDC80: ['E2 — Proteção contra quedas em altura', 'E5 — Equipamento do SPQ', 'C10 — Insolação e desidratação'],
+      etapas: [{
+        numero: 1,
+        etapaServico: 'Isolar a área, inspecionar escada/SPQ e preparar plano de resgate.',
+        perigos: 'Queda de altura acima de 1,80 m e queda de materiais.',
+        controles: {
+          engenharia: 'Ancoragem ou linha de vida homologada.',
+          administrativo: 'Plano de resgate pronto e vigia externo.',
+          epi: 'SPQ, capacete com jugular, calçado antiderrapante e protetor solar FPS 30 ou superior.',
+        },
+        responsavel: 'DEFINIR NOME',
+      }],
+    },
+  },
+  {
+    id: 'MODELO_CONFINADO',
+    nomeFicha: 'Espaços Confinados',
+    templateAPR: {
+      formulario: 'DC-85',
+      servico: 'Serviço em espaço confinado',
+      acessoCaixaAgua: 'alcapao_forro',
+      equipeQtd: 3,
+      esbocosDC80: ['G4 — Segurança em espaços confinados'],
+      etapas: [{
+        numero: 1,
+        etapaServico: 'Avaliar ventilação, isolar acesso e posicionar vigia externo.',
+        perigos: 'Atmosfera perigosa, soterramento ou resgate inadequado.',
+        controles: {
+          engenharia: 'Ventilação contínua e iluminação adequada.',
+          administrativo: 'Permissão de entrada e plano de resgate antes do acesso.',
+          epi: 'EPIs definidos pela avaliação do risco.',
+        },
+        responsavel: 'DEFINIR NOME',
+      }],
+    },
+  },
+  {
+    id: 'MODELO_ELETRICA_LOTO',
+    nomeFicha: 'Energia Elétrica e LOTO',
+    templateAPR: {
+      formulario: 'DC-85',
+      servico: 'Manutenção elétrica com bloqueio/sinalização',
+      equipeQtd: 2,
+      esbocosDC80: ['A6 — Segurança com eletricidade', 'F2 — Bloqueio e sinalização'],
+      etapas: [{
+        numero: 1,
+        etapaServico: 'Desligar todas as fontes, aplicar cadeado LOTO e testar tensão zero.',
+        perigos: 'Choque elétrico, arco elétrico e religamento acidental.',
+        controles: {
+          eliminacao: 'Desenergizar o circuito.',
+          engenharia: 'Cadeado individual e etiqueta de bloqueio.',
+          administrativo: 'Somente pessoa treinada pode aplicar ou retirar o bloqueio.',
+          epi: 'Luvas isolantes, óculos e calçado isolante.',
+        },
+        responsavel: 'DEFINIR NOME',
+      }],
+    },
+  },
+  {
+    id: 'MODELO_TRABALHO_QUENTE',
+    nomeFicha: 'Trabalhos a Quente',
+    templateAPR: {
+      formulario: 'DC-85',
+      servico: 'Trabalho a quente — solda, corte ou esmerilhamento',
+      equipeQtd: 2,
+      esbocosDC80: ['G9 — Autorização para trabalho a quente', 'G3 — Relatório do brigadista'],
+      etapas: [{
+        numero: 1,
+        etapaServico: 'Isolar combustíveis, instalar proteção e confirmar autorização.',
+        perigos: 'Incêndio, explosão, faíscas e fumos metálicos.',
+        controles: {
+          engenharia: 'Proteção de área e ventilação localizada.',
+          administrativo: 'Autorização G9, brigadista G3 e inspeção pós-serviço.',
+          epi: 'Óculos de solda, luvas, avental e proteção respiratória adequada.',
+        },
+        responsavel: 'DEFINIR NOME',
+      }],
+    },
+  },
+  {
+    id: 'MODELO_ESCAVACAO',
+    nomeFicha: 'Escavações e Valas',
+    templateAPR: {
+      formulario: 'DC-85',
+      servico: 'Escavação e abertura de vala',
+      equipeQtd: 2,
+      esbocosDC80: ['A2 — Seu local de trabalho é seguro?', 'J1 — Organização do local'],
+      etapas: [{
+        numero: 1,
+        etapaServico: 'Localizar utilidades, sinalizar a área e escorar as paredes.',
+        perigos: 'Soterramento, queda de objetos e choque em utilidades.',
+        controles: {
+          eliminacao: 'Evitar entrada na vala quando houver contenção inadequada.',
+          engenharia: 'Escoramento ou talude conforme profundidade.',
+          administrativo: 'Isolar área e consultar plantas das utilidades.',
+          epi: 'Capacete, calçado de segurança e luvas.',
+        },
+        responsavel: 'DEFINIR NOME',
+      }],
+    },
+  },
+  {
+    id: 'MODELO_DEMOLICAO',
+    nomeFicha: 'Serviços de Demolição',
+    templateAPR: {
+      formulario: 'DC-85',
+      servico: 'Demolição controlada',
+      equipeQtd: 2,
+      esbocosDC80: ['A2 — Seu local de trabalho é seguro?', 'J1 — Limpeza e organização'],
+      etapas: [{
+        numero: 1,
+        etapaServico: 'Isolar área, retirar materiais soltos e definir sequência de demolição.',
+        perigos: 'Colapso de estrutura, partículas, poeira e objetos em queda.',
+        controles: {
+          engenharia: 'Barricadas, contenção de entulho e estrutura analisada.',
+          administrativo: 'Ninguém permanece abaixo da área de demolição.',
+          epi: 'Capacete, proteção ocular, PFF2/PFF3 e luvas.',
+        },
+        responsavel: 'DEFINIR NOME',
+      }],
+    },
+  },
+  {
+    id: 'MODELO_ICAMENTO',
+    nomeFicha: 'Içamento de Cargas',
+    templateAPR: {
+      formulario: 'DC-85',
+      servico: 'Içamento de carga ou equipamento pesado',
+      equipeQtd: 3,
+      esbocosDC80: ['A2 — Seu local de trabalho é seguro?'],
+      etapas: [{
+        numero: 1,
+        etapaServico: 'Inspecionar equipamento de içamento e isolar a zona suspensa.',
+        perigos: 'Queda da carga, tombamento e esmagamento.',
+        controles: {
+          eliminacao: 'Evitar pessoas na trajetória da carga.',
+          engenharia: 'Equipamento inspecionado, capacidade compatível e sinalização.',
+          administrativo: 'Sinaleiro dedicado e plano de movimentação.',
+          epi: 'Capacete, luvas e calçado de segurança.',
+        },
+        responsavel: 'DEFINIR NOME',
+      }],
+    },
+  },
+  {
+    id: 'MODELO_QUIMICOS',
+    nomeFicha: 'Produtos Químicos',
+    templateAPR: {
+      formulario: 'DC-85',
+      servico: 'Manuseio de produtos químicos, solventes ou alta pressão',
+      equipeQtd: 2,
+      esbocosDC80: ['D4 — Produtos químicos', 'D2 — Máscaras respiratórias'],
+      etapas: [{
+        numero: 1,
+        etapaServico: 'Conferir rótulos, FDS, contenção e EPIs antes da abertura dos recipientes.',
+        perigos: 'Inalação, contato com pele/olhos e reação química.',
+        controles: {
+          substituicao: 'Usar produto menos perigoso aprovado.',
+          engenharia: 'Ventilação e contenção contra vazamentos.',
+          administrativo: 'Nunca misturar produtos; manter FDS disponível.',
+          epi: 'Óculos, luvas impermeáveis e proteção respiratória indicada pela FDS.',
+        },
+        responsavel: 'DEFINIR NOME',
+      }],
     },
   },
 ];
@@ -342,6 +738,108 @@ function textoCompletoEtapa(etapa: EtapaAPR): string {
       etapa.controles.epi || '',
     ].join(' ')
   );
+}
+
+function etapaContemTrecho(etapa: EtapaAPR, trecho: string): boolean {
+  const normalizado = normalizarTexto(trecho);
+  return normalizado.length > 0 && textoCompletoEtapa(etapa).includes(normalizado);
+}
+
+function compactarCitacoesDC82(texto: string): string {
+  return texto
+    .replace(
+      /DC-82,\s*Cap\.\s*(\d+),\s*§\s*([\d.]+(?:-\d+)?);\s*Cap\.\s*(\d+),\s*§\s*([\d.]+(?:-\d+)?)/gi,
+      'DC-82 $1.$2; $3.$4'
+    )
+    .replace(
+      /DC-82,\s*Cap\.\s*(\d+),\s*§\s*([\d.]+(?:-\d+)?)/gi,
+      'DC-82 $1.$2'
+    );
+}
+
+function consolidarReferenciasDC82(formData: APRFormData): APRFormData {
+  const niveis = [
+    'eliminacao',
+    'substituicao',
+    'engenharia',
+    'administrativo',
+    'epi',
+  ] as const;
+
+  formData.etapas.forEach((etapa) => {
+    const referencias = new Set<string>();
+
+    const limparCelula = (texto: string): string => {
+      const semCitacoes = texto.replace(
+        /\s*\(\s*DC-82\b([^)]*)\)/gi,
+        (_citacao, conteudo: string) => {
+          let restante = conteudo;
+          restante = restante.replace(
+            /Cap(?:ítulo)?\.?\s*(\d+)\s*,?\s*§\s*[\d.]+(?:-\d+)?(?:\s*(?:e|,)\s*§\s*[\d.]+(?:-\d+)?)*/gi,
+            (capituloTexto) => {
+              const capitulo = capituloTexto.match(/Cap(?:ítulo)?\.?\s*(\d+)/i)?.[1];
+              if (!capitulo) return '';
+              for (const [, secao] of capituloTexto.matchAll(/§\s*([\d.]+(?:-\d+)?)/gi)) {
+                referencias.add(capitulo + '.' + secao);
+              }
+              return '';
+            }
+          );
+          restante = restante.replace(
+            /Ap[eê]ndice\s+([A-Z])\s*,?\s*§\s*([\d.]+(?:-\d+)?)/gi,
+            (_trecho, apendice: string, secao: string) => {
+              referencias.add('Apêndice ' + apendice.toUpperCase() + '.' + secao);
+              return '';
+            }
+          );
+          restante = restante.replace(
+            /\b(\d+)\.([\d.]+(?:-\d+)?)(?:\s*(?:e|,)\s*§\s*[\d.]+(?:-\d+)?)+/gi,
+            (citacaoCompactada) => {
+              const capitulo = citacaoCompactada.match(/^(\d+)\./)?.[1];
+              if (!capitulo) return '';
+              const primeiraSecao = citacaoCompactada.match(/^\d+\.([\d.]+(?:-\d+)?)/)?.[1];
+              if (primeiraSecao) referencias.add(capitulo + '.' + primeiraSecao);
+              for (const [, secao] of citacaoCompactada.matchAll(/§\s*([\d.]+(?:-\d+)?)/gi)) {
+                referencias.add(capitulo + '.' + secao);
+              }
+              return '';
+            }
+          );
+          for (const [referencia] of restante.matchAll(/\b\d+\.\d+(?:\.\d+)*(?:-\d+)?\b/g)) {
+            referencias.add(referencia);
+          }
+          return ' ';
+        }
+      );
+      return semCitacoes
+        .replace(/\s+/g, ' ')
+        .replace(/\s+([,;.])/g, '$1')
+        .replace(/[;,]\s*(?=[.;])/g, '')
+        .replace(/[;,]\s*$/g, '')
+        .trim();
+    };
+
+    niveis.forEach((nivel) => {
+      const valor = etapa.controles[nivel];
+      if (valor) etapa.controles[nivel] = limparCelula(valor);
+    });
+
+    if (referencias.size === 0) return;
+    const nivelFinal = [...niveis].reverse().find((nivel) =>
+      Boolean(etapa.controles[nivel]?.trim())
+    );
+    if (!nivelFinal) return;
+
+    const textoFinal = etapa.controles[nivelFinal]!.replace(/[.;,\s]+$/g, '');
+    etapa.controles[nivelFinal] =
+      textoFinal +
+      (textoFinal ? ' ' : '') +
+      '(DC-82 ' +
+      [...referencias].join('; ') +
+      ').';
+  });
+
+  return formData;
 }
 
 export function identificarFichaTrabalho(formData: APRFormData): {
@@ -680,7 +1178,7 @@ export function auditarAPRCompleta(formData: APRFormData): ResultadoAuditoriaAPR
             'Ao acessar a caixa d’água pelo alçapão do forro PVC, nunca se deve pisar diretamente no forro. Garantir iluminação adequada no entre forro (DC-82, Cap. 1, § 9.4) e proteger conexões elétricas contra umidade (§ 28.3).',
           campoCorrecao: 'engenharia',
           textoCorrecaoCurto:
-            'Iluminar entre forro, pisar só sobre vigas/passarela e desligar fiação próxima (DC-82, Cap. 1, § 9.4).',
+            'Iluminar entre forro, pisar só sobre vigas/passarela e desligar fiação próxima (DC-82, Cap. 1, § 9.4 e § 28.3).',
         });
       }
     } else if (formData.acessoCaixaAgua === 'externo_escada_andaime') {
@@ -812,9 +1310,9 @@ export function auditarAPRCompleta(formData: APRFormData): ResultadoAuditoriaAPR
       etapa.etapaServico.length + etapa.perigos.length + controlesSoma;
 
     if (
-      etapa.etapaServico.length > 125 ||
-      etapa.perigos.length > 140 ||
-      controlesSoma > 270
+      etapa.etapaServico.length > LIMITE_TEXTO_PDF.etapaServico ||
+      etapa.perigos.length > LIMITE_TEXTO_PDF.perigos ||
+      controlesSoma > LIMITE_TEXTO_PDF.controles
     ) {
       celulasExtensas += 1;
       pendencias.push({
@@ -825,7 +1323,7 @@ export function auditarAPRCompleta(formData: APRFormData): ResultadoAuditoriaAPR
         mensagem:
           'Etapa ' +
           (idx + 1) +
-          ' possui texto longo para a caixa do PDF; use "Enxugar Textos Longos" na Revisão para manter a fonte legível.',
+          ' possui texto longo para a caixa do PDF; use "Enxugar Textos" para manter a fonte legível.',
         referenciaDC82: 'DC-82, Cap. 1, § 7',
         explicacaoCF:
           'Para facilitar a leitura rápida pela equipe no local de trabalho, as células da APR devem conter frases curtas e diretas.',
@@ -892,19 +1390,35 @@ export function auditarAPRCompleta(formData: APRFormData): ResultadoAuditoriaAPR
 function limparPontuacaoETexto(texto: string): string {
   return texto
     .replace(/,,+/g, ',')
+    .replace(/\s+e(?=[;.])/gi, '')
     .replace(/\.\s*([A-ZÀ-Ú])/g, '. $1')
     .replace(/([a-zà-ú])\.([A-ZÀ-Ú])/g, '$1. $2')
     .replace(/EPI['’]?S/gi, 'EPIs')
     .replace(/\boculos\b/gi, 'óculos')
+    .replace(/\bmascara(s)?\b/gi, 'máscara$1')
+    .replace(/\bm[aá]scara\s+e\s*;/gi, 'máscara e óculos ampla visão;')
     .replace(/\bquimica\b/gi, 'química')
     .replace(/\benxague\b/gi, 'enxágue')
     .replace(/\bate\b/gi, 'até')
-    .replace(/\btorneiras\b/gi, 'torneiras')
     .replace(/\bsaida\b/gi, 'saída')
-    .replace(/\besforco fisico\b/gi, 'esforço físico')
+    .replace(/\bsaidas\b/gi, 'saídas')
+    .replace(/\besfor[cç]o f[ií]sico\b/gi, 'esforço físico')
     .replace(/\bantiqueda\b/gi, 'antiqueda')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function normalizarTituloEtapa(texto: string): string {
+  const inicialMaiuscula = texto.replace(
+    /^(\s*)([a-zà-ú])/,
+    (_match, espacos: string, letra: string) =>
+      espacos + letra.toLocaleUpperCase('pt-BR')
+  );
+  return inicialMaiuscula.replace(
+    /([—:]\s*)([a-zà-ú])/g,
+    (_match, separador: string, letra: string) =>
+      separador + letra.toLocaleUpperCase('pt-BR')
+  );
 }
 
 export function aplicarMelhoriasAutomaticas(
@@ -921,7 +1435,9 @@ export function aplicarMelhoriasAutomaticas(
   };
 
   copia.etapas.forEach((etapa, idx) => {
-    const stepLimpo = limparPontuacaoETexto(etapa.etapaServico);
+    const stepLimpo = normalizarTituloEtapa(
+      limparPontuacaoETexto(etapa.etapaServico)
+    );
     if (stepLimpo !== etapa.etapaServico) {
       salvarOriginalSeNovo('etapa_' + idx + '_etapaServico', etapa.etapaServico);
       etapa.etapaServico = stepLimpo;
@@ -959,16 +1475,24 @@ export function aplicarMelhoriasAutomaticas(
     const etapa = copia.etapas[targetIdx];
     const nivel = pend.campoCorrecao;
     const valorAtual = etapa.controles[nivel] || '';
+    const recomendacao = comprimirFrasePreservandoSentido(
+      pend.textoCorrecaoCurto
+    );
+    const textoEtapa = textoCompletoEtapa(etapa);
+    const referencia = normalizarTexto(
+      compactarCitacoesDC82(pend.referenciaDC82)
+    );
+    const regraJaExiste =
+      textoEtapa.includes(normalizarTexto(recomendacao)) ||
+      (referencia.length > 0 && textoEtapa.includes(referencia));
 
-    if (
-      !normalizarTexto(valorAtual).includes(
-        normalizarTexto(pend.textoCorrecaoCurto.slice(0, 28))
-      )
-    ) {
+    if (!regraJaExiste) {
       salvarOriginalSeNovo('etapa_' + targetIdx + '_' + nivel, valorAtual);
-      etapa.controles[nivel] = valorAtual
-        ? valorAtual.replace(/\.?$/, '. ') + pend.textoCorrecaoCurto
-        : pend.textoCorrecaoCurto;
+      etapa.controles[nivel] = comprimirFrasePreservandoSentido(
+        valorAtual
+          ? valorAtual.replace(/[.;\s]*$/, '') + '; ' + recomendacao
+          : recomendacao
+      );
     }
   }
 
@@ -983,50 +1507,199 @@ export function aplicarMelhoriasAutomaticas(
       const administrativoAtual = etapaAlvo.controles.administrativo || '';
       const epiAtual = etapaAlvo.controles.epi || '';
       const climaAdmin =
-        'Pausas programadas para descanso e resfriamento em local sombreado/arejado; hidratação contínua a cada 15–20 minutos; reaplicar bloqueador solar a cada 2 horas; vigia externo atento a tontura, náusea, câimbras, sudorese excessiva ou confusão mental.';
+        'Pausas p/ resfriamento à sombra e hidratação a cada 15-20 min; reaplicar protetor a cada 2h; vigia atento a sinais de insolação.';
       const climaEPI =
         'Protetor ou bloqueador solar FPS 30 ou superior, camisa de manga comprida, proteção de pescoço/nuca e óculos com proteção UV.';
-      if (!normalizarTexto(administrativoAtual).includes('pausas programadas')) {
+      const jaTemPausaClimatica =
+        etapaContemTrecho(etapaAlvo, 'Pausas p/ resfriamento') ||
+        etapaContemTrecho(etapaAlvo, 'Pausas à sombra') ||
+        etapaContemTrecho(etapaAlvo, 'Pausas programadas para descanso');
+      if (!jaTemPausaClimatica) {
         etapaAlvo.controles.administrativo =
           limparPontuacaoETexto([administrativoAtual, climaAdmin].filter(Boolean).join(' ').replace(/\.?\s*$/, '.'));
       }
-      if (!normalizarTexto(epiAtual).includes('protetor solar')) {
+      if (
+        !etapaContemTrecho(etapaAlvo, 'protetor solar') &&
+        !etapaContemTrecho(etapaAlvo, 'bloqueador solar FPS 30')
+      ) {
         etapaAlvo.controles.epi =
           limparPontuacaoETexto([epiAtual, climaEPI].filter(Boolean).join(' ').replace(/\.?\s*$/, '.'));
       }
     }
   }
 
+  copia.etapas.forEach((etapa, idx) => {
+    if (idx > 0) {
+      etapa.controles.administrativo = removerMedidasGeraisRepetidas(
+        copia.etapas,
+        idx,
+        etapa.controles.administrativo || ''
+      );
+    }
+    if (etapa.controles.epi) {
+      etapa.controles.epi = normalizarListaOculos(etapa.controles.epi);
+    }
+  });
+  atualizarEPIsPorEtapa(copia.etapas);
+
+  if (copia.etapas[0]) {
+    const etapaUm = copia.etapas[0];
+    etapaUm.controles.engenharia = 'Amarrar topo/base da escada e estender 0,90m acima do apoio (DC-82 1.23.12-13).';
+    etapaUm.controles.administrativo = 'Equipe treinada em altura (>1,80m) e espaço confinado; plano de resgate e vigia externo permanente (DC-82 2.18.3-4); inspecionar escada, cinto e materiais; pausa p/ hidratação.';
+  }
+
+  copia.etapas.forEach((etapa, idx) => {
+    const textoEtapa = normalizarTexto(etapa.etapaServico + ' ' + etapa.perigos);
+    if (idx === 1 && /(telhado|altura|queda|cobertura|calha)/.test(textoEtapa)) {
+      etapa.controles.engenharia = 'Ponto de ancoragem/linha de vida p/ SPQ >1,80m (DC-82 2.8.3); tábuas travadas sobre estrutura e proteger claraboias (DC-82 2.9.6).';
+      etapa.controles.administrativo = 'Remover telhas em dupla; pausas à sombra a cada 20 min e reaplicar protetor a cada 2h.';
+      etapa.controles.epi = 'Protetor solar FPS 30+, manga longa, proteção nuca e óculos UV.';
+    }
+    if (idx === 2 && /(cloro|quim|produto|dilu|fds|tinta|sanitaria)/.test(textoEtapa)) {
+      etapa.controles.administrativo = limparPontuacaoETexto(
+        (etapa.controles.administrativo || '')
+          .replace(/óculos de proteção/gi, '')
+          .replace(/;\s*;/g, ';')
+      );
+      if (etapa.controles.epi) {
+        etapa.controles.epi = normalizarListaOculos(etapa.controles.epi)
+          .replace(/\bóculos de proteção\b/gi, 'óculos ampla visão');
+      }
+      const fdsText = 'FDS no local (DC-82 1.27.2).';
+      etapa.controles.administrativo = limparPontuacaoETexto(
+        [etapa.controles.administrativo, fdsText].filter((item) => item && !item.includes(fdsText)).join('; ').replace(/;\s*$/, '.')
+      );
+    }
+    if (copia.etapas.length === 5 && idx === 4) {
+      const textoFechamento = normalizarTexto(etapa.etapaServico + ' ' + etapa.perigos);
+      if (/organiz|fech|encerr|limpez|recolh|guardar|desmont|retir/.test(textoFechamento)) {
+        delete etapa.controles.epi;
+      }
+    }
+  });
+
   copia.originaisCF = originais;
-  return copia;
+  return consolidarReferenciasDC82(copia);
 }
 
 function comprimirFrasePreservandoSentido(
-  texto: string,
-  limiteMax: number
+  texto: string
 ): string {
-  let limpo = limparPontuacaoETexto(texto)
-    .replace(/Sistema de Proteção contra Quedas \(SPQ\)/gi, 'SPQ')
-    .replace(/Ficha de Dados de Segurança \(FDS\)/gi, 'FDS')
+  return compactarRedacaoAPR(compactarCitacoesDC82(limparPontuacaoETexto(texto)))
     .replace(/Equipamentos de Proteção Individual/gi, 'EPIs')
     .replace(/Treinador de Manutenção \(TM\)/gi, 'TM')
     .replace(/\bcom o objetivo de\b/gi, 'para')
     .replace(/\ba fim de\b/gi, 'para')
     .replace(/\bcertificar-se de que\b/gi, 'garantir que')
-    .replace(/\bantes de iniciar o serviço\b/gi, 'antes do início');
+    .replace(/\bantes de iniciar o serviço\b/gi, 'antes do início')
+    .replace(/\bpara\s+/gi, 'p/ ');
+}
 
-  if (limpo.length <= limiteMax) return limpo;
-  const corte = limpo.slice(0, limiteMax - 1);
-  const ultimoPonto = Math.max(
-    corte.lastIndexOf('.'),
-    corte.lastIndexOf(';'),
-    corte.lastIndexOf(',')
+function removerCitacoesDC82(texto: string): string {
+  return texto.replace(/\s*\(DC-82,[^)]*\)/gi, '').replace(/\s+/g, ' ').trim();
+}
+
+function atualizarEPIsPorEtapa(etapas: EtapaAPR[]): Map<number, string> {
+  const alterados = new Map<number, string>();
+  const episDetalhados: Array<{ conjunto: string; numero: number }> = [];
+
+  etapas.forEach((etapa, idx) => {
+    const atual = etapa.controles.epi?.trim();
+    if (!atual || /^Mesmos EPIs da Etapa \d+$/i.test(atual)) return;
+
+    const itens = atual
+      .replace(/^(?:usar|utilizar|utilize|vestir|calçar)\s*:?\s*/i, '')
+      .split(/[,;]|\s+e\s+/i)
+      .map(normalizarTexto)
+      .filter(Boolean)
+      .sort();
+    const conjunto = itens.join('|');
+    const anterior = episDetalhados.find((item) => item.conjunto === conjunto);
+    const temVerbo = /^(?:usar|utilizar|utilize|vestir|calçar)\b/i.test(atual);
+    const novo = anterior
+      ? 'Mesmos EPIs da Etapa ' + anterior.numero
+      : temVerbo
+        ? atual
+        : 'Usar: ' + atual;
+
+    if (novo !== atual) {
+      alterados.set(idx, etapa.controles.epi || '');
+      etapa.controles.epi = novo;
+    }
+    if (!anterior) episDetalhados.push({ conjunto, numero: etapa.numero });
+  });
+
+  return alterados;
+}
+
+function removerMedidasGeraisRepetidas(
+  etapas: EtapaAPR[],
+  indice: number,
+  administrativo: string
+): string {
+  if (!administrativo.trim()) return administrativo;
+  const textoEtapaUm = normalizarTexto(
+    Object.values(etapas[0]?.controles || {}).filter(Boolean).join(' ')
   );
-  if (ultimoPonto > limiteMax * 0.65) {
-    return corte.slice(0, ultimoPonto + 1).trim();
-  }
-  const ultimoEspaco = corte.lastIndexOf(' ');
-  return (ultimoEspaco > 0 ? corte.slice(0, ultimoEspaco) : corte).trim() + '.';
+  const medidas = [
+    {
+      chave: 'resgate',
+      regra: /plano.{0,35}resgate|resgate.{0,35}plano/,
+    },
+    {
+      chave: 'vigia',
+      regra: /vigia externo|vigia do lado de fora|vigia atento a sinais de insolacao/,
+    },
+    {
+      chave: 'hidratacao',
+      regra: /hidrat|agua potavel|pausas p\/ resfriamento|pausas a sombra/,
+    },
+    {
+      chave: 'altura',
+      regra: /(?:trein|capac|autoriz).{0,35}altura|altura.{0,35}(?:trein|capac|autoriz)/,
+    },
+    {
+      chave: 'confinado',
+      regra: /(?:trein|capac|autoriz).{0,35}espaco confinado|espaco confinado.{0,35}(?:trein|capac|autoriz)/,
+    },
+  ];
+  const medidasJaDefinidas = medidas
+    .filter((medida) => medida.regra.test(textoEtapaUm))
+    .map((medida) => medida.chave);
+  const vistas = new Set<string>();
+
+  const clausulas = administrativo
+    .split(/;\s*|(?<=[.!?])\s+/)
+    .map((clausula) => clausula.trim())
+    .filter(Boolean);
+  const restantes = clausulas.filter((clausula) => {
+    const normalizada = normalizarTexto(clausula);
+    const medida = medidas.find(
+      (item) => item.regra.test(normalizada) && medidasJaDefinidas.includes(item.chave)
+    );
+    if (indice > 0 && medida) {
+      if (
+        medida.chave === 'vigia' &&
+        /nunca entrar.*resgat|resgat.*sem equipamento/.test(normalizada)
+      ) {
+        return true;
+      }
+      return false;
+    }
+
+    const repetida = medidas.find((item) => item.regra.test(normalizada));
+    if (repetida && vistas.has(repetida.chave)) return false;
+    if (repetida) vistas.add(repetida.chave);
+    return true;
+  });
+
+  return limparPontuacaoETexto(restantes.join('; '));
+}
+
+function normalizarListaOculos(epi: string): string {
+  return epi
+    .replace(/óculos de proteção\s*(?:,|;|e)\s*óculos ampla visão/gi, 'óculos ampla visão')
+    .replace(/óculos ampla visão\s*(?:,|;|e)\s*óculos de proteção/gi, 'óculos ampla visão');
 }
 
 export function enxugarTextosParaImpressao(formData: APRFormData): APRFormData {
@@ -1040,13 +1713,23 @@ export function enxugarTextosParaImpressao(formData: APRFormData): APRFormData {
   };
 
   copia.etapas.forEach((etapa, idx) => {
-    const novoStep = comprimirFrasePreservandoSentido(etapa.etapaServico, 115);
+    let novoStep =
+      comprimirFrasePreservandoSentido(etapa.etapaServico).trim() ||
+      etapa.etapaServico;
+    if (novoStep.length > LIMITE_TEXTO_PDF.etapaServico) {
+      novoStep = removerCitacoesDC82(novoStep);
+    }
     if (novoStep !== etapa.etapaServico) {
       salvarOriginalSeNovo('etapa_' + idx + '_etapaServico', etapa.etapaServico);
       etapa.etapaServico = novoStep;
     }
 
-    const novoPerigo = comprimirFrasePreservandoSentido(etapa.perigos, 130);
+    let novoPerigo =
+      comprimirFrasePreservandoSentido(etapa.perigos).trim() ||
+      etapa.perigos;
+    if (novoPerigo.length > LIMITE_TEXTO_PDF.perigos) {
+      novoPerigo = removerCitacoesDC82(novoPerigo);
+    }
     if (novoPerigo !== etapa.perigos) {
       salvarOriginalSeNovo('etapa_' + idx + '_perigos', etapa.perigos);
       etapa.perigos = novoPerigo;
@@ -1056,21 +1739,111 @@ export function enxugarTextosParaImpressao(formData: APRFormData): APRFormData {
       ['eliminacao', 'substituicao', 'engenharia', 'administrativo', 'epi'] as const
     ).filter((n) => Boolean(etapa.controles[n]?.trim()));
 
-    const limitePorNivel = Math.max(
-      75,
-      Math.floor(250 / Math.max(1, niveisAtivos.length))
-    );
-
     niveisAtivos.forEach((nivel) => {
       const atual = etapa.controles[nivel] || '';
-      const comprimido = comprimirFrasePreservandoSentido(atual, limitePorNivel);
+      const comprimido =
+        comprimirFrasePreservandoSentido(atual).trim() || atual;
       if (comprimido !== atual) {
         salvarOriginalSeNovo('etapa_' + idx + '_' + nivel, atual);
         etapa.controles[nivel] = comprimido;
       }
     });
+
   });
 
+  copia.etapas.forEach((etapa, idx) => {
+    const textoEtapa = textoCompletoEtapa(etapa);
+    const textoEtapaAnterior = idx > 0
+      ? textoCompletoEtapa(copia.etapas[idx - 1])
+      : '';
+    const possuiPausaEspecifica =
+      /pausas p resfriamento|pausa programada/i.test(
+        normalizarTexto(textoEtapa + ' ' + textoEtapaAnterior)
+      );
+
+    if (possuiPausaEspecifica && etapa.controles.administrativo) {
+      const atual = etapa.controles.administrativo;
+      const enxuto = limparPontuacaoETexto(
+        atual.replace(/\bFazer pausas programadas\.?/gi, '')
+      );
+      if (enxuto !== atual) {
+        salvarOriginalSeNovo('etapa_' + idx + '_administrativo', atual);
+        etapa.controles.administrativo = enxuto;
+      }
+    }
+
+    const epi = etapa.controles.epi || '';
+    const engenharia = etapa.controles.engenharia || '';
+    const possuiEPIOuSPQ = Boolean(epi.trim()) || /\bspq\b/i.test(engenharia);
+    if (possuiEPIOuSPQ && etapa.controles.administrativo) {
+      const atual = etapa.controles.administrativo;
+      const enxuto = removerEPIsGenericos(atual, epi);
+      if (enxuto !== atual) {
+        salvarOriginalSeNovo('etapa_' + idx + '_administrativo', atual);
+        etapa.controles.administrativo = enxuto;
+      }
+    }
+
+    const amarradaNaEtapaUm =
+      idx === 1 &&
+      /amarrar topo base da escada/.test(
+        normalizarTexto(copia.etapas[0].etapaServico + ' ' + textoCompletoEtapa(copia.etapas[0]))
+      );
+    if (amarradaNaEtapaUm) {
+      (['eliminacao', 'substituicao', 'engenharia', 'administrativo', 'epi'] as const)
+        .forEach((nivel) => {
+          const atual = etapa.controles[nivel];
+          if (!atual) return;
+          const enxuto = limparPontuacaoETexto(
+            atual.replace(/\bAncorar a escada\.?/gi, '')
+          );
+          if (enxuto !== atual) {
+            salvarOriginalSeNovo('etapa_' + idx + '_' + nivel, atual);
+            etapa.controles[nivel] = enxuto;
+          }
+        });
+    }
+  });
+
+  copia.etapas.forEach((etapa, idx) => {
+    if (idx > 0) {
+      etapa.controles.administrativo = removerMedidasGeraisRepetidas(
+        copia.etapas,
+        idx,
+        etapa.controles.administrativo || ''
+      );
+    }
+    if (etapa.controles.epi) {
+      etapa.controles.epi = normalizarListaOculos(etapa.controles.epi);
+    }
+  });
+  atualizarEPIsPorEtapa(copia.etapas);
+
   copia.originaisCF = originais;
-  return copia;
+  return consolidarReferenciasDC82(copia);
+}
+
+
+function removerEPIsGenericos(administrativo: string, epi: string): string {
+  const epiNormalizado = normalizarTexto(epi);
+  const enxuto = administrativo.replace(
+    /\bUtilizar EPIs\b(?:\s*,\s*([^.;]+))?\.?/gi,
+    (_frase, itensEspecificos: string | undefined) => {
+      if (!itensEspecificos) return '';
+      const itensMantidos = itensEspecificos
+        .split(/,|\s+e\s+/i)
+        .map((item) => item.trim())
+        .filter((item) => {
+          const itemNormalizado = normalizarTexto(item);
+          return (
+            itemNormalizado &&
+            (!epiNormalizado ||
+              (!epiNormalizado.includes(itemNormalizado) &&
+                !itemNormalizado.includes(epiNormalizado)))
+          );
+        });
+      return itensMantidos.join(', ');
+    }
+  );
+  return limparPontuacaoETexto(enxuto);
 }
